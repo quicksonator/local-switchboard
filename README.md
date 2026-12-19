@@ -60,7 +60,7 @@ Everything personal lives in `local.json`. It's ignored by git, so it never gets
 | `blockCommands` | Script names that must never run from a local chat, like your deploy script. |
 | `privatePaths` | Extra paths the chat window refuses to read. |
 
-Notes with "credential", "password", "secret", "api-keys" or "token" in the name are never read, whatever the list says.
+Notes with "credential", "password", "secret", "api-keys" or "token" in the name are never read, whatever the list says. In the notes that are read, lines that look like a password or key are taken out before the text goes anywhere, and the chat says how many. It is a rough filter, so keep real keys out of your notes folder anyway.
 
 ## Models
 

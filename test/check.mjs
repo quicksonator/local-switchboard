@@ -90,6 +90,11 @@ line(run(['sb routes']).includes('Hand-off is on'), 'chat: an sb command is answ
 line(run(['find the current rental price for a 2.6mm LED wall in Denver']).includes('This would go to Claude'), 'chat: a research request is handed off, with a brief');
 
 // questions about a job are answered, not handed off; real requests still go out
+{ const { scrub, saveFile } = await import(path.join(ROOT, 'src', 'lib.mjs'));
+  const fake = 'sk-' + 'a1B2c3D4e5F6g7H8i9J0', note = `# Venue\n- Wifi password: lighthouse-4471\n**API key:** ${fake}x\nThe token count was accurate.\nPassword: ask Jordan on the day\nload in at 9, key ${fake} on file\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\nDoors at 6.`, r = scrub(note);
+  line(!/lighthouse-4471|a1B2c3D4|abc\n/.test(r.text) && r.hits === 4, 'notes: lines that look like a password or key are taken out', `${r.hits} taken out`);
+  line(/token count was accurate/.test(r.text) && /ask Jordan on the day/.test(r.text) && /Doors at 6/.test(r.text) && /load in at 9/.test(r.text), 'notes: ordinary lines that mention a password or token are kept');
+  const sf = path.join(os.tmpdir(), `sb-save-${process.pid}.json`); saveFile(sf, 'one'); saveFile(sf, 'two'); line(fs.readFileSync(sf, 'utf8') === 'two' && !fs.readdirSync(os.tmpdir()).some(f => f.startsWith(path.basename(sf) + '.')), 'saving swaps in a whole new file and leaves no scraps'); fs.rmSync(sf); }
 { const { wantsItDone } = await import(path.join(ROOT, 'src', 'lib.mjs'));
   const cases = [['so if i asked you to draft an email to myself saying hi you could do that', false], ['so in order to do that you opened a second window with a claude agent to connect to my gmail right', false],
     ['do you have access to my google drive', false], ['could you build me an app if i wanted one', false],
@@ -133,6 +138,7 @@ line(run(['find the current rental price for a 2.6mm LED wall in Denver']).inclu
     line(/won't offer/.test(j2.sb) && !j3.offer && !!j3.model.trim(), 'window: "no, and don\'t ask again" silences the offer for that kind of work', j3.sb.slice(0, 60));
     const j4 = await ask('t9', 'run it in the background'); line(/background job started/i.test(j4.sb), 'window: typing "run it in the background" still sends that one');
     const rf = await fetch(url + '/api/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 't10', text: 'remind me what the harbor lights project is about' }) }); const rfe = (await rf.text()).trim().split('\n').map(l => JSON.parse(l)); line(rfe.some(e => e.type === 'note' && /read your notes on Harbor Lights/.test(e.text)) && rfe.some(e => e.type === 'delta'), 'window: naming a project brings in its notes');
+    const rs = fs.readFileSync(path.join(dir, 'window', 't10.json'), 'utf8'); line(!/lighthouse-4471/.test(rs) && /north gate/.test(rs) && rfe.some(e => e.type === 'note' && /left out 1 line/.test(e.text)), 'window: a password in a note never reaches the model, and you are told');
     const cx = await ask('t11', 'codex: tighten up the wording in the harbor lights README'); const cj = (await (await fetch(url + '/api/jobs')).json()).jobs.pop(); line(/started with Codex/.test(cx.sb) && cj.service === 'Codex' && cj.write === true, 'window: "codex:" starts a Codex job that may edit only the named project', `${cj.service} write=${cj.write} in ${cj.where}`);
     const cy = await ask('t12', 'codex: what is the capital of Oregon'); const ck = (await (await fetch(url + '/api/jobs')).json()).jobs.pop(); line(ck.service === 'Codex' && ck.write === false, 'window: a Codex job with no project named is read only');
     const mm = await postj('/api/model', { model: '9B' }); line(mm.model === '9B' && !mm.error, 'window: the model picker reports the model in use');

@@ -18,9 +18,28 @@ export function settings() {
   for (const [k, v] of Object.entries(s.trust)) if (routes.labels[k]) routes.labels[k].trust = v;
   return { ...s, labels: routes.labels, projects: LOCAL.projects, abilities: { can: routes.abilities?.can || [], cannot: [...(routes.abilities?.cannot || []), ...LOCAL.cannot] } };
 }
+// Save by writing a new file beside the old one and swapping it in, so a crash mid-save can't leave half a file.
+export function saveFile(file, text) {
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+}
 export function save(patch) {
   const cur = readJson(SETTINGS, {}); fs.mkdirSync(RUN, { recursive: true });
-  fs.writeFileSync(SETTINGS, JSON.stringify({ ...cur, ...patch }, null, 1));
+  saveFile(SETTINGS, JSON.stringify({ ...cur, ...patch }, null, 1));
+}
+
+// ---- keys and passwords in notes ----
+// Notes get passed to the model, and to outside services when a job is handed off. Anything in them that looks like
+// a key or a password is taken out first. A rough filter, not a guarantee: keep real keys out of your notes folder.
+const KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g;
+const KEY_WORD = /\b(?:github_pat_|gh[pousr]_|sk-(?:proj-|ant-)?|xox[abprs]-)[A-Za-z0-9_-]{15,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g;
+const KEY_LINE = /^[\s>*-]*(?:export\s+)?(?:[\w.-]+ ){0,3}[*_`"']*[\w.-]*(?:password|passwd|passcode|secret|token|api[ _-]?key)[*_`"']*\s*[:=][*_`"']*\s*\S{4,}\s*$/gim;
+export function scrub(text) {
+  let hits = 0; const out = String(text)
+    .replace(KEY_BLOCK, () => { hits++; return '[left out by Switchboard: looks like a private key]'; })
+    .replace(KEY_LINE, () => { hits++; return '[line left out by Switchboard: looks like a password or key]'; })
+    .replace(KEY_WORD, () => { hits++; return '[key left out by Switchboard]'; });
+  return { text: out, hits };
 }
 export const stepLimit = dial => 10 + 4 * dial;       // dial up = let the local model push further before the watchdog steps in
 const WHERE = { '9B': 'the local 9B', '27B': 'the local 27B Coder', claude: 'Claude', codex: 'Codex' };
@@ -231,7 +250,7 @@ export function switchModel(want) {
 
 // ---- a job waiting on your call (Recommend mode) ----
 const pendFile = s => path.join(PENDING, `${s || 'default'}.json`);
-export const setPending = (s, o) => { fs.mkdirSync(PENDING, { recursive: true }); fs.writeFileSync(pendFile(s), JSON.stringify(o)); };
+export const setPending = (s, o) => { fs.mkdirSync(PENDING, { recursive: true }); saveFile(pendFile(s), JSON.stringify(o)); };
 export const getPending = s => readJson(pendFile(s), null);
 export const clearPending = s => { try { fs.unlinkSync(pendFile(s)); } catch {} };
 

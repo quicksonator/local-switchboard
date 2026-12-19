@@ -5,7 +5,7 @@
 // Start it with: sb window
 import { LOCAL, OWNER } from './local.mjs';
 import { execFileSync, spawn } from 'node:child_process';
-import { brief, projectFolder } from './lib.mjs';
+import { brief, projectFolder, scrub, saveFile } from './lib.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
 import { switchModel } from './lib.mjs';
 import { ROOT, RUN, settings, save, classify, decide, isTalk, isFollowUp, wantsItDone, handOff, whereName, currentModel, version } from './lib.mjs';
@@ -18,7 +18,7 @@ const PAGE = path.join(ROOT, 'src', 'window.html');
 
 const file = id => path.join(CHATS, id.replace(/[^a-z0-9-]/gi, '') + '.json');
 const load = id => { try { return JSON.parse(fs.readFileSync(file(id), 'utf8')); } catch { return { id, title: '', t: Date.now(), messages: [] }; } };
-const keep = c => { c.t = Date.now(); fs.writeFileSync(file(c.id), JSON.stringify(c)); };
+const keep = c => { c.t = Date.now(); saveFile(file(c.id), JSON.stringify(c)); };
 const list = () => fs.readdirSync(CHATS).filter(f => f.endsWith('.json')).map(f => { try { const c = JSON.parse(fs.readFileSync(path.join(CHATS, f), 'utf8')); return { id: c.id, title: c.title || 'New chat', t: c.t }; } catch { return null; } }).filter(Boolean).sort((a, b) => b.t - a.t);
 const state = () => { const c = settings();
   let build = 0; try { build = Math.round(fs.statSync(PAGE).mtimeMs); } catch {}
@@ -81,12 +81,12 @@ const VAULT = LOCAL.vault;         // a folder of longer notes
 const NEVER = /credential|password|secret|api-keys|token|\.env/i;   // notes that hold keys are never read, whatever the list says
 const vaultFile = v => { if (!VAULT) return null; const f = path.resolve(VAULT, v); return f.startsWith(VAULT + path.sep) && !NEVER.test(f.slice(VAULT.length)) ? f : null; };
 // Always on hand: who you are, your work, and how you write. Short notes from your notes folder, listed as `core` in local.json.
-function core() { return LOCAL.core.map(v => { try { const f = vaultFile(v); return f ? `[From the note ${v}]\n${fs.readFileSync(f, 'utf8').trim().slice(0, 3500)}` : ''; } catch { return ''; } }).filter(Boolean).join('\n\n').slice(0, 11000); }
+function core() { return LOCAL.core.map(v => { try { const f = vaultFile(v); return f ? `[From the note ${v}]\n${scrub(fs.readFileSync(f, 'utf8')).text.trim().slice(0, 3500)}` : ''; } catch { return ''; } }).filter(Boolean).join('\n\n').slice(0, 11000); }
 function refs(text) {
   const list = LOCAL.reference;
   const p = ' ' + text.toLowerCase(), hits = list.filter(r => r.words.some(w => p.includes(w))).slice(0, 2), out = [];
   for (const hit of hits) { const from = out.length;
-  const take = (file, name, max) => { try { if (!file) return; const t = fs.readFileSync(file, 'utf8').trim(); if (t && !NEVER.test(path.basename(file))) out.push({ how: 'Read by Switchboard from your notes', name, text: t.slice(0, max), cut: t.length > max }); } catch {} };
+  const take = (file, name, max) => { try { if (!file) return; const s = scrub(fs.readFileSync(file, 'utf8')), t = s.text.trim(); if (t && !NEVER.test(path.basename(file))) out.push({ how: 'Read by Switchboard from your notes', name, text: t.slice(0, max), cut: t.length > max, hidden: s.hits }); } catch {} };
   if (hit.handoffs && HANDOFFS) { try { const dir = path.join(HANDOFFS, hit.handoffs), n = fs.readdirSync(dir).filter(f => /^\d{4}-.*\.md$/.test(f)).sort().pop(); if (n) take(path.join(dir, n), `${hit.name}: newest handoff note (${n})`, 9000); } catch {} }
   for (const v of hit.vault || []) take(vaultFile(v), `${hit.name}: note (${path.basename(v)})`, 9000);
   for (let i = from; i < out.length; i++) out[i].project = hit.name; }
@@ -133,7 +133,7 @@ function byPath(text) {
 // it a windowless run is billed to the key (seen 12/18).
 const BG_MODEL = process.env.SB_BG_MODEL || 'sonnet', JOBS = path.join(RUN, 'jobs.json'), procs = new Map();
 let jobs = []; try { jobs = JSON.parse(fs.readFileSync(JOBS, 'utf8')).map(j => ['running', 'paused'].includes(j.status) ? { ...j, status: 'failed', step: 'Switchboard was restarted while this was running', ended: Date.now() } : j); } catch {}
-const keepJobs = () => { try { fs.writeFileSync(JOBS, JSON.stringify(jobs.slice(-80))); } catch {} };
+const keepJobs = () => { try { saveFile(JOBS, JSON.stringify(jobs.slice(-80))); } catch {} };
 const pub = j => ({ id: j.id, chat: j.chat, write: !!j.write, service: j.service, model: j.model, ask: j.ask, where: j.where, step: j.step, status: j.status, started: j.started, ended: j.ended, tokIn: j.tokIn, tokOut: j.tokOut, tokNew: j.tokNew, tokCached: j.tokCached, final: !!j.final, cost: j.cost, models: j.models, turns: j.turns, warn: j.warn, canOpen: !!j.session });
 const doing = (name, i = {}) => name === 'Read' ? `Reading ${path.basename(String(i.file_path || 'a file'))}` : name === 'Glob' || name === 'Grep' ? `Searching files for ${String(i.pattern || '').slice(0, 40)}` : name === 'WebSearch' ? `Searching the web: ${String(i.query || '').slice(0, 60)}` : name === 'WebFetch' ? `Reading ${(() => { try { return new URL(i.url).host; } catch { return 'a web page'; } })()}` : `Using ${name}`;
 function jobLine(j, o) {
@@ -263,7 +263,7 @@ async function turn({ id, text, how: how0 = 'auto', files = [] }, out) {
       if (!(cfg.quiet || []).includes(job.label)) { sb(c, out, `Switchboard: ${kind}. This one is better done by ${whereName(d.where)} (${d.why}). Want me to start it?`, { offer: job.label === 'accounts' ? ['send', 'here', 'never'] : ['build', 'fix', 'gear', 'edit'].includes(job.label) && projectFolder(text, os.homedir(), cfg).name ? ['cxw', 'bg', 'send', 'here', 'never'] : ['bg', 'cx', 'send', 'here', 'never'] }); return send(out, { type: 'done' }); }
       send(out, { type: 'note', text: `Not offering Claude for ${kind.toLowerCase()} (you said no). Type "send to claude" after this if you want it.` }); passed = true;
     }
-    if (passed) {} else if (job.status) { send(out, { type: 'stage', text: 'Reading your project board' }); try { user.ctx = fs.readFileSync(BOARD, 'utf8').slice(0, 24000); user.ctxFrom = 'the project board'; keep(c); send(out, { type: 'note', text: 'Switchboard read your project board for this one.' }); } catch {} }
+    if (passed) {} else if (job.status) { send(out, { type: 'stage', text: 'Reading your project board' }); try { user.ctx = scrub(fs.readFileSync(BOARD, 'utf8')).text.slice(0, 24000); user.ctxFrom = 'the project board'; keep(c); send(out, { type: 'note', text: 'Switchboard read your project board for this one.' }); } catch {} }
     else if (job.label === 'quick' && refs(text).length) {}   // a question that names a project you keep notes on is answered from those notes
     else if (NEEDS_TOOLS.includes(job.label) || !isTalk(job.label, text)) {
       sb(c, out, `Switchboard: ${kind}. This looks like work on files or commands, which this window can't do yet. The terminal chat can: type sb in a terminal. I can still talk it through here, or send it to Claude.`, { offer: ['here', 'send'] }); return send(out, { type: 'done' });
@@ -271,7 +271,7 @@ async function turn({ id, text, how: how0 = 'auto', files = [] }, out) {
   }
   // A project was named: its notes ride along with this message, once per chat for each note.
   const had = new Set(c.messages.flatMap(m => (m.files || []).map(f => f.name))), found = refs(text).filter(f => !had.has(f.name));
-  if (found.length) { user.files = [...(user.files || []), ...found.map(({ project, ...f }) => f)]; keep(c); const names = [...new Set(found.map(f => f.project))].join(' and '); send(out, { type: 'stage', text: `Reading your ${names} notes` }); send(out, { type: 'note', text: `Switchboard read your notes on ${names}: ${found.map(f => f.name.split(': ')[1]).join(', ')}.` }); }
+  if (found.length) { user.files = [...(user.files || []), ...found.map(({ project, ...f }) => f)]; keep(c); const names = [...new Set(found.map(f => f.project))].join(' and '); send(out, { type: 'stage', text: `Reading your ${names} notes` }); send(out, { type: 'note', text: `Switchboard read your notes on ${names}: ${found.map(f => f.name.split(': ')[1]).join(', ')}.${found.some(f => f.hidden) ? ' It left out ' + found.reduce((n, f) => n + (f.hidden || 0), 0) + ' line(s) that look like a password or key.' : ''}` }); }
   send(out, { type: 'start', model: currentModel() });
   await reply(c, out);
   send(out, { type: 'done' });

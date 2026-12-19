@@ -1,5 +1,10 @@
 # Switchboard changes
 
+## 0.8.2, 12/18/2026
+- Passwords and keys in your notes stay put. Before a note goes to the local model, or rides along on a job sent to Claude or Codex, lines that look like a password, a key or a private key block are taken out, and the chat tells you how many. Until now only the note's name was checked.
+- Chats, the jobs list and settings are saved by writing a new file and swapping it in, so a crash mid-save can't leave half a file.
+- Both ideas came from reading a small open source file server someone shared.
+
 ## 0.8.1, 12/18/2026
 - Your notes are read-only for the local model. The board, the handoff notes and the vault named in `local.json` can be read, never written, moved or deleted. Found the hard way: during the checks, the model wrote its test answer over the real project board and left stray files in the notes folder.
 - The checks now hold their file-writing job to its own scratch folder, so a stray write can't land in real files.
