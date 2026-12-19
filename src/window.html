@@ -130,6 +130,11 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 @media (max-width: 560px) { .help dl { grid-template-columns: 1fr; } }
 #reload { border-color: var(--signal); color: var(--signal); font-weight: 600; }
 #jobs { flex: none; max-height: 46%; overflow-y: auto; border-top: 1px solid var(--line); padding: 10px 8px 12px; }
+#vitals { flex: none; border-top: 1px solid var(--line); padding: 9px 14px 11px; font: 11px/1.5 var(--mono); color: var(--quiet); }
+#vitals .vr { display: flex; justify-content: space-between; gap: 8px; } #vitals .vr b { font-weight: 600; color: var(--ink); }
+#vitals .bar { height: 4px; border-radius: 2px; background: var(--line); margin: 3px 0 7px; overflow: hidden; } #vitals .bar i { display: block; height: 100%; background: var(--signal); border-radius: 2px; transition: width .4s; }
+#vitals .bar.tight i, #vitals .bar.critical i { background: var(--board); } #vitals .warn { color: var(--board); }
+#vitals .vt { margin-top: 2px; overflow-wrap: anywhere; }
 .jhead { display: flex; align-items: center; gap: 8px; font: 600 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--quiet); padding: 0 6px 8px; }
 .jhead #jcount { font-weight: 400; letter-spacing: 0; text-transform: none; margin-right: auto; }
 .jhead button, .job button { background: none; border: 1px solid var(--line); border-radius: 5px; padding: 2px 7px; font: 11px var(--mono); color: var(--quiet); text-transform: none; letter-spacing: 0; }
@@ -173,6 +178,12 @@ select#theme { background: none; border: 1px solid var(--line); border-radius: 6
   <button id="new" type="button">New chat</button>
   <nav id="chats" aria-label="Chats"></nav>
   <section id="jobs" aria-label="Background jobs" hidden><div class="jhead"><span>Background jobs</span><span id="jcount"></span><button type="button" id="jstop" hidden>Stop all</button></div><div id="jlist"></div></section>
+  <section id="vitals" aria-label="Status of this Mac and the model" hidden>
+    <div class="vr"><span>Memory</span><b id="vmem"></b></div><div class="bar" id="vmembar"><i></i></div>
+    <div class="vr"><span>Model</span><b id="vmodel"></b></div>
+    <div class="vr" style="margin-top:6px"><span>This chat</span><b id="vfill"></b></div><div class="bar" id="vfillbar"><i></i></div>
+    <div class="vt" id="vtoday"></div>
+  </section>
 </aside>
 <main>
   <header>
@@ -411,6 +422,25 @@ $('theme').value = document.documentElement.dataset.theme || ''; $('theme').onch
 $('reload').onclick = () => location.reload();
 $('size').value = document.documentElement.dataset.size || ''; $('size').onchange = () => { const v = $('size').value; if (v) document.documentElement.dataset.size = v; else delete document.documentElement.dataset.size; try { v ? localStorage.setItem('sb-size', v) : localStorage.removeItem('sb-size'); } catch {} };
 $('setb').onclick = () => $('settings').showModal(); $('setx').onclick = () => $('settings').close(); $('settings').onclick = e => { if (e.target === $('settings')) $('settings').close(); };
+// ---- status strip: this Mac's memory, the model, how full the open chat is, today's job tokens ----
+async function drawVitals() {
+  if (document.hidden) return;
+  let v; try { v = await (await fetch('/api/vitals?chat=' + encodeURIComponent(focus?.chat?.id || ''))).json(); } catch { return; }
+  const gb = b => (b / 1024 ** 3).toFixed(b < 10 * 1024 ** 3 ? 1 : 0), k = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(n);
+  $('vitals').hidden = false;
+  $('vmem').textContent = `${gb(v.mem.used)} of ${gb(v.mem.total)} GB` + (v.mem.level !== 'ok' ? ` · ${v.mem.level}` : ''); $('vmem').className = v.mem.level === 'ok' ? '' : 'warn';
+  $('vmem').title = `${gb(v.mem.total - v.mem.used)} GB free for other apps` + (v.mem.model ? `. The local model is holding ${gb(v.mem.model)} GB.` : '') + (v.mem.level !== 'ok' ? ' macOS reports memory is ' + v.mem.level + ': close something before opening a big app.' : '');
+  $('vmembar').className = 'bar ' + v.mem.level; $('vmembar').firstChild.style.width = Math.round(100 * v.mem.used / v.mem.total) + '%';
+  $('vmodel').textContent = !v.model.up ? 'not running' : `${v.model.name}${v.mem.model ? ' · ' + gb(v.mem.model) + ' GB' : ''} · ${v.model.busy ? 'working' : 'idle'}`; $('vmodel').className = v.model.up ? '' : 'warn';
+  $('vmodel').title = v.model.speed ? `Last reply came at about ${Math.round(v.model.speed * 0.75)} words a second.` : 'Speed shows here after the next reply.';
+  const f = v.fill == null ? 0 : Math.round(100 * v.fill); $('vfill').textContent = v.fill == null ? 'empty' : f >= 100 ? 'full' : f + '% full'; $('vfill').className = f >= 85 ? 'warn' : '';
+  $('vfill').title = f >= 100 ? 'This chat is longer than the model can hold. The oldest turns are being dropped: start a new chat for a new topic.' : f >= 85 ? 'Nearly full. Past 100% the oldest turns drop off: a new chat will answer better.' : 'How much of the room the model has for this chat is used. Attached files and notes count.';
+  $('vfillbar').className = 'bar ' + (f >= 85 ? 'tight' : 'ok'); $('vfillbar').firstChild.style.width = f + '%';
+  const t = Object.entries(v.today).map(([s, x]) => `${s}: ${x.jobs} job${x.jobs === 1 ? '' : 's'}, ${k(x.read)} read, ${k(x.written)} written`);
+  $('vtoday').textContent = t.length ? 'Today · ' + t.join(' · ') : 'No Claude or Codex jobs today'; $('vtoday').title = 'Tokens used by background jobs started from this window today. Sessions you run outside Switchboard are not counted.';
+}
+setInterval(drawVitals, 5000); setTimeout(drawVitals, 600);
+
 // ---- background jobs: one small box each, at the bottom of the left column ----
 let jobTimer = null, seenDone = new Set(), firstJobs = true;
 const span = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };

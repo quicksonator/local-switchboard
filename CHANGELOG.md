@@ -1,5 +1,9 @@
 # Switchboard changes
 
+## 0.9.0, 12/19/2026
+- Status strip at the bottom left of the chat window, refreshed every five seconds: memory used on this Mac and a warning when macOS reports it tight, the loaded model with the memory it holds and whether it is working, how full the open chat is (past 100% the oldest turns drop off), and the tokens Claude and Codex background jobs used today. Hovering shows free memory and the speed of the last reply.
+- It counts only jobs started from the window, not sessions you run elsewhere.
+
 ## 0.8.2, 12/18/2026
 - Passwords and keys in your notes stay put. Before a note goes to the local model, or rides along on a job sent to Claude or Codex, lines that look like a password, a key or a private key block are taken out, and the chat tells you how many. Until now only the note's name was checked.
 - Chats, the jobs list and settings are saved by writing a new file and swapping it in, so a crash mid-save can't leave half a file.

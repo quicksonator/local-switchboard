@@ -101,6 +101,7 @@ That builds `Local Switchboard.app` into `/Applications`, with its own window an
 In the window:
 
 - Start a message with `claude:` or `codex:` to run it as a background job. A box at the bottom left shows the step, time and tokens, with Pause and Cancel.
+- A status strip at the bottom left shows this Mac's memory (with a warning when macOS says it is tight), which model is loaded and how much it holds, how full the open chat is, and the tokens today's background jobs used. Hover a line for more. Switchboard reads these from the Mac and the model server; the model is never asked.
 - Background jobs are read and research only. A Codex job may edit files only when your message names one of your projects, and only inside that project's folder.
 - Switchboard asks before it starts a job. "No, and don't ask again" silences that kind of work.
 - Help in the top bar lists the rest.

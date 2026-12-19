@@ -4,7 +4,7 @@
 // it answers questions about the chat itself, reads the board for "where are we" questions, and hands work that should go out to Claude.
 // Start it with: sb window
 import { LOCAL, OWNER } from './local.mjs';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, execFile, spawn } from 'node:child_process';
 import { brief, projectFolder, scrub, saveFile } from './lib.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
 import { switchModel } from './lib.mjs';
@@ -40,14 +40,20 @@ const SELF = /\b(what (can|could) you do|what are you (capable|able)|(what|which
 // Work the terminal chat would do with tools. The window can only talk about it.
 const NEEDS_TOOLS = ['cleanup', 'edit', 'fix'];
 
-async function reply(c, out) {
-  // The conversation as the model sees it. Switchboard's own lines are left out; anything it read for the model stays attached to that turn.
+const ROOM = 170000;   // characters of conversation the model is sent. Past this the oldest turns drop off.
+function asModel(c) {
   const msgs = [{ role: 'system', content: system() }];
   for (const m of c.messages) {
     if (m.role === 'sb') continue;
     msgs.push({ role: m.role, content: m.text + (m.ctx ? `\n\n[Read by Switchboard from ${m.ctxFrom}]\n${m.ctx}` : '') + (m.files || []).map(f => `\n\n[${f.how}: ${f.name}${f.cut ? ', cut short: only the first part is here' : ''}]\n${f.text}`).join('') });
   }
-  while (msgs.length > 3 && JSON.stringify(msgs).length > 170000) msgs.splice(1, 2);   // very long chats: the oldest turns drop off
+  return msgs;
+}
+let lastSpeed = null;   // tokens a second on the newest reply, as the model server measured it
+async function reply(c, out) {
+  // The conversation as the model sees it. Switchboard's own lines are left out; anything it read for the model stays attached to that turn.
+  const msgs = asModel(c);
+  while (msgs.length > 3 && JSON.stringify(msgs).length > ROOM) msgs.splice(1, 2);   // very long chats: the oldest turns drop off
   const ac = new AbortController(); out.on('close', () => ac.abort());
   let text = '';
   try {
@@ -60,7 +66,7 @@ async function reply(c, out) {
       while ((i = buf.indexOf('\n')) >= 0) {
         const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (!l.startsWith('data:') || l.includes('[DONE]')) continue;
-        try { const d = JSON.parse(l.slice(5)).choices?.[0]?.delta?.content; if (d) { text += d; send(out, { type: 'delta', text: d }); } } catch {}
+        try { const o = JSON.parse(l.slice(5)), d = o.choices?.[0]?.delta?.content; if (d) { text += d; send(out, { type: 'delta', text: d }); } if (o.timings?.predicted_per_second && o.timings.predicted_n > 20) lastSpeed = { tps: o.timings.predicted_per_second, model: currentModel(), t: Date.now() }; } catch {}
       }
     }
   } catch (e) {
@@ -277,6 +283,32 @@ async function turn({ id, text, how: how0 = 'auto', files = [] }, out) {
   send(out, { type: 'done' });
 }
 
+// ---- the status strip: this Mac's memory, the model, how full the open chat is, and what today's jobs used ----
+// Facts read from the Mac and the model server by Switchboard. The model is never asked.
+const run = (cmd, args) => new Promise(res => execFile(cmd, args, { timeout: 4000 }, (e, out) => res(e ? '' : String(out))));
+let memAt = 0, memLast = null;
+async function memory() {
+  if (Date.now() - memAt < 4000 && memLast) return memLast;
+  const total = os.totalmem(); let used = total - os.freemem(), level = 'ok', model = null;
+  if (process.platform === 'darwin') {
+    const [vm, lvl, pid] = await Promise.all([run('vm_stat', []), run('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level']), run('pgrep', ['-x', 'llama-server'])]);
+    const page = +(vm.match(/page size of (\d+)/)?.[1] || 16384), n = k => +(vm.match(new RegExp('Pages ' + k + ':\\s+(\\d+)'))?.[1] || 0);
+    if (vm) used = total - (n('free') + n('inactive') + n('speculative') + n('purgeable')) * page;   // what is left once caches that can be dropped are counted as free
+    level = { 2: 'tight', 4: 'critical' }[+lvl] || 'ok';
+    const id = pid.trim().split('\n')[0];
+    if (id) { const fp = await run('footprint', ['-p', id]), m = fp.match(/phys_footprint:\s+([\d.]+)\s*(KB|MB|GB)/); if (m) model = +m[1] * { KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 }[m[2]]; else { const r = await run('ps', ['-o', 'rss=', '-p', id]); if (+r) model = +r * 1024; } }
+  }
+  memAt = Date.now(); return memLast = { total, used: Math.max(0, used), level, model };
+}
+async function vitals(chatId) {
+  const mem = await memory(); let busy = null, up = false;
+  try { const sl = await (await fetch(MODEL_URL + '/slots', { signal: AbortSignal.timeout(1500) })).json(); up = true; busy = sl.some(x => x.is_processing); } catch {}
+  const day = new Date().toDateString(), today = {};
+  for (const j of jobs) if (new Date(j.started).toDateString() === day) { const t = today[j.service] = today[j.service] || { jobs: 0, read: 0, written: 0 }; t.jobs++; t.read += j.tokIn || 0; t.written += j.tokOut || 0; }
+  let fill = null; if (chatId && /^[\w-]+$/.test(chatId) && fs.existsSync(file(chatId))) fill = Math.min(1, JSON.stringify(asModel(load(chatId))).length / ROOM);
+  return { mem, model: { name: currentModel(), up, busy, speed: lastSpeed && lastSpeed.model === currentModel() ? lastSpeed.tps : null }, fill, today };
+}
+
 const body = (req, max = 2e6) => new Promise(res => { let b = ''; req.on('data', d => { b += d; if (b.length > max) req.destroy(); }); req.on('end', () => { try { res(JSON.parse(b || '{}')); } catch { res({}); } }); });
 const json = (res, o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
 
@@ -322,6 +354,7 @@ http.createServer(async (req, res) => {
       try { switchModel(want); } catch (e) { return json(res, { ...state(), error: `Couldn't load the ${want}. ` + String(e.stderr || e.message).trim().split('\n').pop().slice(0, 120) }); }
       return json(res, state());
     }
+    if (req.method === 'GET' && u.pathname === '/api/vitals') return json(res, await vitals(u.searchParams.get('chat')));
     if (req.method === 'GET' && u.pathname === '/api/jobs') { const day = new Date().toDateString(); return json(res, { jobs: jobs.filter(j => !j.ended || Date.now() - j.ended < 12 * 3600e3).slice(-12).map(pub), today: jobs.filter(j => new Date(j.started).toDateString() === day).length }); }
     if (req.method === 'POST' && u.pathname.startsWith('/api/job/')) {
       const b = await body(req), act = u.pathname.slice(9), j = jobs.find(x => x.id === b.job);
