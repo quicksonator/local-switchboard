@@ -2,6 +2,10 @@
 
 A local AI model on your Mac does the work it can do for free. The rest goes to Claude or Codex with a short brief, and only when you say so.
 
+![The chat window with two panes open](docs/window.png)
+
+The chat window, here with a made-up project. The left pane was answered from the project's notes.
+
 You get two ways in:
 
 - A terminal chat. Type `sb`. It's Claude Code, pointed at a model running on your own machine. It can read and edit files and run commands, behind a guard.
