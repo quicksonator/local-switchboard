@@ -1,0 +1,24 @@
+{
+  "_how_to_read": "Copy this file to local.json and make it yours. local.json is never checked in. Every part is optional: delete what you don't use. Paths may start with ~ or be relative to this file.",
+  "owner": "Sam",
+  "models": {
+    "small": "~/models/qwen3.5-9b/model.Q5_K_M.gguf",
+    "big": "~/models/qwen3.8-27b-coder/model.Q4_K_M.gguf"
+  },
+  "notes": {
+    "board": "~/Notes/projects/_BOARD.md",
+    "handoffs": "~/Notes/projects",
+    "vault": "~/Notes/vault"
+  },
+  "projects": [
+    { "name": "Harbor Lights", "folder": "~/code/harbor-lights", "words": ["harbor lights", "booking site"] }
+  ],
+  "reference": [
+    { "name": "Harbor Lights", "words": ["harbor lights", "booking site"], "handoffs": "harbor-lights", "vault": ["harbor-lights.md"] }
+  ],
+  "core": ["about-me.md"],
+  "cannot": ["the studio render machine"],
+  "protect": [ ["~/studio-system", "the studio system folder"] ],
+  "blockCommands": ["deploy-prod\\.sh"],
+  "privatePaths": ["/harbor-lights/keys/"]
+}

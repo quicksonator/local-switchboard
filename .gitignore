@@ -1,0 +1,6 @@
+run/
+.DS_Store
+# your own settings and notes: never checked in
+local.json
+changes/
+private/

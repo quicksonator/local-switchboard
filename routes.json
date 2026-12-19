@@ -1,0 +1,93 @@
+{
+  "_how_to_read": "Each kind of work has a local home, a cloud home and a trust number (0 to 10). A job stays local when trust + (dial - 5) is 6 or more. The dial starts at 5. 'fixed' means it always goes there, whatever the dial says. Change a number here, or type: sb dial docs 8",
+  "labels": {
+    "brainstorm": {
+      "name": "Brainstorming",
+      "local": "9B",
+      "cloud": "claude",
+      "trust": 9
+    },
+    "direction": {
+      "name": "No clear direction yet",
+      "local": "9B",
+      "cloud": "claude",
+      "trust": 8
+    },
+    "quick": {
+      "name": "Quick question, rewrite or summary",
+      "local": "9B",
+      "cloud": "claude",
+      "trust": 8
+    },
+    "cleanup": {
+      "name": "Cleaning up the computer",
+      "local": "9B",
+      "cloud": "claude",
+      "trust": 6
+    },
+    "edit": {
+      "name": "Small edit in a file",
+      "local": "9B",
+      "cloud": "claude",
+      "trust": 7
+    },
+    "fix": {
+      "name": "Bug fix, skill job or multi-step file work",
+      "local": "27B",
+      "cloud": "claude",
+      "trust": 6
+    },
+    "docs": {
+      "name": "Making a document",
+      "local": "27B",
+      "cloud": "claude",
+      "trust": 4
+    },
+    "research": {
+      "name": "Research",
+      "local": "9B",
+      "cloud": "claude",
+      "trust": 3
+    },
+    "gear": {
+      "name": "Show gear (E2, Companion, network)",
+      "local": "27B",
+      "cloud": "claude",
+      "trust": 3
+    },
+    "build": {
+      "name": "Building or changing an app",
+      "local": "27B",
+      "cloud": "claude",
+      "trust": 2
+    },
+    "accounts": {
+      "name": "Gmail, Drive, Calendar, Asana, QuickBooks",
+      "local": "9B",
+      "cloud": "claude",
+      "trust": 0,
+      "fixed": "claude"
+    }
+  },
+  "abilities": {
+    "can": [
+      "read and write files on this Mac",
+      "run commands you approve",
+      "use your skills that work from files and the shell",
+      "put pictures, video or the camera in the viewer pane",
+      "read the board and handoff notes when you ask about a project"
+    ],
+    "cannot": [
+      "Gmail",
+      "Calendar",
+      "Asana",
+      "QuickBooks",
+      "the online side of Google Drive",
+      "web search",
+      "other machines on your network",
+      "any connector or MCP",
+      "sending anything to anyone",
+      "remembering earlier chats"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+# Switchboard changes
+
+## 0.8.1, 12/18/2026
+- Your notes are read-only for the local model. The board, the handoff notes and the vault named in `local.json` can be read, never written, moved or deleted. Found the hard way: during the checks, the model wrote its test answer over the real project board and left stray files in the notes folder.
+- The checks now hold their file-writing job to its own scratch folder, so a stray write can't land in real files.
+
+## 0.8.0, 12/18/2026
+First public version.
+- Everything personal moved into `local.json`, which is never checked in: your name, model paths, projects, notes folders, reference topics, and extra folders and scripts to protect. `local.example.json` shows the shape.
+- The checks run on a made-up person and project in `test/fixtures`.
+- A question that names a project you keep notes on is answered from those notes in the chat window. It used to be turned away as file work when it used the word "project".
+- MIT licence.
+
+## Before 0.8.0
+Built over a few days of daily use: the terminal chat with its go-between, watchdog, router and guard (0.1 to 0.2), the chat window with file attach, panes, themes and a model picker (0.3 to 0.4), background jobs with a status box (0.5), the native Mac app (0.6), reference notes and an accurate token count (0.6.1, 0.6.2), and Codex as a second background service (0.7).

@@ -1,0 +1,160 @@
+#!/bin/zsh
+# sb: Claude Code on the local model, through the Switchboard go-between.
+#   sb                 open a chat in this folder (like typing claude)
+#   sb -c              pick up the last chat in this folder
+#   sb "question"      one-off answer; text can be piped in
+#   sb --big ...       use the 27B Coder model instead of the 9B
+#   sb auto | recommend        hand-off without asking, or ask first
+#   sb dial 7 | dial docs 8    trust the local model more (up) or less (down), overall or for one kind of work
+#   sb routes | try "request"  show where each kind of work goes; test where a request would go
+#   sb note <change> | notes   save a change you want made to Switchboard; list the ones waiting
+#   sb update | test | rollback   open an update session; run the checks; go back to the last version that passed
+#   sb window           open the chat window in your browser (talk only, same local model)
+#   sb status | stop | log
+SELF=${0:A}; ROOT=${SELF:h:h}; RUN=$ROOT/run; CFG=$RUN/cfg
+MODEL_PORT=${SB_MODEL_PORT:-8085}; PORT=${SB_PORT:-8086}
+mkdir -p $RUN $CFG
+# Your own settings (local.json): your name, where your notes are, and the picture tool if you have one.
+MINE=("${(@f)$(node --input-type=module -e "import { LOCAL as L } from '$ROOT/src/local.mjs'; for (const v of [L.owner, L.board, L.handoffs, L.show, L.small, L.big]) console.log(v || '-')" 2>/dev/null)}")
+OWNER=${MINE[1]:-the user}; BOARD=${MINE[2]:--}; NOTES=${MINE[3]:--}
+# A picture tool, if you have one: a command that takes a file path, the word camera, or the word off. The local model is told about it and may run it.
+SHOW=${SB_SHOW:-${MINE[4]:--}}
+# The two model files (GGUF). Set them in local.json under "models", or with SB_MODEL_SMALL and SB_MODEL_BIG.
+M9=${SB_MODEL_SMALL:-${MINE[5]:--}}; M27=${SB_MODEL_BIG:-${MINE[6]:--}}
+[[ $M9 == - ]] && M9=$HOME/models/qwen3.5-9b-abliterated/Huihui-Qwen3.5-9B-abliterated.Q5_K_M.gguf
+[[ $M27 == - ]] && M27=$HOME/models/qwen3.8-27b-coder-abliterated/Huihui-Qwen3.8-27B-Coder390-EfficientThink-abliterated.Q4_K_M.gguf
+
+say() { print -u2 -- "sb: $*" }
+model_up() { curl -s -m 2 http://127.0.0.1:$MODEL_PORT/health 2>/dev/null | grep -q '"ok"' }
+proxy_up() { curl -s -m 2 http://127.0.0.1:$PORT/sb/status 2>/dev/null | grep -q '"ok":true' }
+alive() { [[ -f $1 ]] && kill -0 $(<$1) 2>/dev/null }
+stop_one() {   # stops it and waits until it is really gone, so the next start can't mistake the old one for a live one
+  if alive $RUN/$1.pid; then
+    local pid=$(<$RUN/$1.pid); kill $pid 2>/dev/null
+    for i in {1..60}; do kill -0 $pid 2>/dev/null || break; sleep 0.25; done
+    kill -0 $pid 2>/dev/null && kill -9 $pid 2>/dev/null
+    say "stopped $2"
+  fi
+  rm -f $RUN/$1.pid
+}
+
+case $1 in
+  stop) stop_one window "the chat window"; stop_one proxy "the go-between"; stop_one server "the local model"; rm -f $RUN/model; exit 0 ;;
+  log)  tail -n ${2:-20} $RUN/proxy.log; exit 0 ;;
+  status)
+    if model_up; then say "local model: up ($(<$RUN/model 2>/dev/null || echo 'started outside sb'))"; node $ROOT/src/ctl.mjs routes | head -2 | sed "s/^/sb: /" >&2; else say "local model: not running"; fi
+    if proxy_up; then curl -s http://127.0.0.1:$PORT/sb/status | python3 -c '
+import json,sys,time
+s=json.load(sys.stdin); c=s["settings"]; l=s.get("last"); w=s.get("warm")
+print("sb: go-between: up")
+print("sb: step limit %d, loop breaker stops at %d repeats" % (c["stepLimit"], c["loopStop"]))
+print("sb: jobs stopped by the watchdog: %d, nudges: %d" % (s["stops"], s["nudges"]))
+if w: print("sb: warm-up: " + ("done in %.0f s" % (w["ms"]/1000) if w.get("ms") else "failed" if w.get("error") else "running"))
+if l: print("sb: last job: %d steps, about %s of %s tokens in use" % (l["steps"], format(l["est"],","), format(s["ctx"],",")))
+' >&2; else say "go-between: not running"; fi
+    exit 0 ;;
+  -h|--help|help) sed -n '2,14p' $SELF | sed 's/^# \{0,1\}//'; exit 0 ;;
+esac
+
+# Context per chat, in tokens. The 9B has room for a long one; the 27B is held to what was tested so the Mac keeps breathing.
+start_model() {   # start_model small|big : makes sure that model is the one loaded
+  local MODEL=$M9 NAME="9B" CTX=${SB_CTX:-65536}
+  if [[ $1 == big ]]; then MODEL=$M27; NAME="27B Coder"; CTX=${SB_CTX:-32768}; fi
+  [[ -f $MODEL ]] || { say "model file is missing: $MODEL. Set its path in local.json under \"models\" (see local.example.json)."; return 1 }
+  if model_up && [[ "$(<$RUN/model 2>/dev/null)" != ${NAME%% *} ]]; then
+    if alive $RUN/server.pid; then say "switching the local model to the $NAME"; stop_one server "the other model" 2>/dev/null
+    else say "a model server sb didn't start is already on port $MODEL_PORT. Using it as it is."; return 0; fi
+  fi
+  model_up && return 0
+  say "loading the $NAME model"
+  nohup llama-server -m $MODEL -c $((CTX*2)) --host 127.0.0.1 --port $MODEL_PORT -np 2 --reasoning-budget 0 > $RUN/server.log 2>&1 &
+  echo $! > $RUN/server.pid; echo ${NAME%% *} > $RUN/model; disown
+  for i in {1..180}; do model_up && break; alive $RUN/server.pid || { say "the model server stopped while loading. See $RUN/server.log"; return 1 }; sleep 1; done
+  model_up || { say "the model didn't come up in 3 minutes. See $RUN/server.log"; return 1 }
+}
+case $1 in
+  switch) start_model $2; exit $? ;;
+  auto|recommend|dial|routes|try|note|notes|update) exec node $ROOT/src/ctl.mjs "$@" ;;
+  rollback) exec zsh $ROOT/test/rollback.sh ;;
+  window)   # the chat window: a page served from this Mac only, talking to whichever local model is loaded
+    WPORT=${SB_WINDOW_PORT:-8087}
+    model_up || start_model small || exit 1
+    if alive $RUN/window.pid && [[ $ROOT/src/window.mjs -nt $RUN/window.pid || $ROOT/src/lib.mjs -nt $RUN/window.pid ]]; then stop_one window "the old chat window" 2>/dev/null; fi
+    if ! curl -s -m 2 -o /dev/null http://127.0.0.1:$WPORT/api/state; then
+      # SB_TEST and SB_OPEN are left out on purpose: the real window must never be started in dry-run mode.
+      nohup env -u SB_TEST -u SB_OPEN node $ROOT/src/window.mjs > $RUN/window.log 2>&1 &
+      echo $! > $RUN/window.pid; disown
+      for i in {1..20}; do curl -s -m 1 -o /dev/null http://127.0.0.1:$WPORT/api/state && break; sleep 0.25; done
+    fi
+    say "chat window: http://127.0.0.1:$WPORT"
+    # Its own window: no tabs, no address bar, and no browser extensions. Extensions add their own AI buttons to pages and can
+    # read what is typed, which defeats a local-only chat (seen 12/18). A separate Chrome profile in run/ keeps them out.
+    # The Mac app starts the servers this way and shows the page itself. From a terminal, the app is used if it is installed.
+    if [[ -n $SB_WINDOW_NOOPEN ]]; then :
+    elif [[ -z $SB_TEST && -x "/Applications/Local Switchboard.app/Contents/MacOS/LocalSwitchboard" && -z $SB_WINDOW_BROWSER ]]; then open -a "Local Switchboard"
+    elif [[ -z $SB_TEST ]]; then
+      if [[ -d "/Applications/Google Chrome.app" && -z $SB_WINDOW_PLAIN ]]; then
+        open -na "Google Chrome" --args --app="http://127.0.0.1:$WPORT" --user-data-dir="$RUN/window-profile" --disable-extensions --no-first-run --no-default-browser-check --window-size=1180,860
+      else open -a Safari "http://127.0.0.1:$WPORT" 2>/dev/null || open "http://127.0.0.1:$WPORT"; fi
+    fi
+    exit 0 ;;
+esac
+WANT=small; if [[ $1 == --big ]]; then WANT=big; shift; fi
+start_model $WANT || exit 1
+
+# ---- go-between (restarted if its code changed) ----
+if proxy_up && alive $RUN/proxy.pid && [[ $ROOT/src/proxy.mjs -nt $RUN/proxy.pid ]]; then stop_one proxy "the old go-between" 2>/dev/null; sleep 0.5; fi
+if ! proxy_up; then
+  SB_RUN=$RUN SB_MODEL_PORT=$MODEL_PORT SB_PORT=$PORT nohup node $ROOT/src/proxy.mjs > $RUN/proxy.out 2>&1 &
+  echo $! > $RUN/proxy.pid; disown
+  for i in {1..40}; do proxy_up && break; sleep 0.25; done
+  proxy_up || { say "the go-between didn't start. See $RUN/proxy.out"; exit 1 }
+fi
+
+[[ $1 == test ]] && exec node $ROOT/test/check.mjs
+
+# ---- session settings: own config folder, same skills and commands, safety guard on every tool call ----
+HERE=$(pwd -P)
+[[ -e $CFG/skills ]] || ln -s $HOME/.claude/skills $CFG/skills
+[[ -e $CFG/commands ]] || ln -s $HOME/.claude/commands $CFG/commands
+SLUG=${HERE//[^A-Za-z0-9]/-}
+if [[ -d $HOME/.claude/projects/$SLUG/memory && ! -e $CFG/projects/$SLUG/memory ]]; then
+  mkdir -p $CFG/projects/$SLUG; ln -s $HOME/.claude/projects/$SLUG/memory $CFG/projects/$SLUG/memory   # read-only: the guard blocks writes
+fi
+ROOT=$ROOT CFG=$CFG HERE=$HERE SHOW=$SHOW node -e '
+const fs=require("fs"),p=require("path"),{ROOT,CFG,HERE,HOME,SHOW}=process.env;
+let theme; try{theme=JSON.parse(fs.readFileSync(p.join(HOME,".claude/settings.json"),"utf8")).theme}catch{}
+fs.writeFileSync(p.join(CFG,"settings.json"),JSON.stringify({theme,
+  statusLine:{type:"command",command:"node "+JSON.stringify(p.join(ROOT,"src/status.mjs"))},
+  permissions:{allow:["Read","Glob","Grep",...(fs.existsSync(SHOW)?["Bash("+SHOW+":*)"]:[])],defaultMode:"default",disableBypassPermissionsMode:"disable"},
+  hooks:{PreToolUse:[{matcher:"",hooks:[{type:"command",command:"node "+JSON.stringify(p.join(ROOT,"src/guard.mjs"))}]}],
+         UserPromptSubmit:[{hooks:[{type:"command",timeout:200,command:"node "+JSON.stringify(p.join(ROOT,"src/route.mjs"))}]}],
+         Stop:[{hooks:[{type:"command",timeout:120,command:"node "+JSON.stringify(p.join(ROOT,"src/check.mjs"))}]}]}},null,1));
+const f=p.join(CFG,".claude.json");let j={};try{j=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}
+j.hasCompletedOnboarding=true;j.hasSeenAutoDefaultNudge=true;j.projects=j.projects||{};j.projects[HERE]={...(j.projects[HERE]||{}),hasTrustDialogAccepted:true};
+fs.writeFileSync(f,JSON.stringify(j,null,1));'
+
+WAITING=$(node $ROOT/src/ctl.mjs notes | head -1); [[ $WAITING == No* ]] || say "$WAITING"
+unset ANTHROPIC_API_KEY
+export CLAUDE_CONFIG_DIR=$CFG ANTHROPIC_BASE_URL=http://127.0.0.1:$PORT ANTHROPIC_AUTH_TOKEN=local
+export ANTHROPIC_MODEL=local ANTHROPIC_SMALL_FAST_MODEL=local ANTHROPIC_DEFAULT_HAIKU_MODEL=local CLAUDE_CODE_SUBAGENT_MODEL=local
+LIVE_CTX=$(curl -s -m 3 http://127.0.0.1:$MODEL_PORT/props | python3 -c "import sys,json;print(json.load(sys.stdin)['default_generation_settings']['n_ctx'])" 2>/dev/null)
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096 CLAUDE_CODE_MAX_CONTEXT_TOKENS=${LIVE_CTX:-$CTX}
+
+# ---- warm start: replay this folder's opening block in the background so the first message is quick ----
+curl -s -m 5 -o /dev/null -G --data-urlencode "cwd=$HERE" "http://127.0.0.1:$PORT/sb/warm" &!
+
+# The two lists come from routes.json (abilities) plus your own extras in local.json, the same lists Switchboard uses for its own answer. Add an ability there when one is added.
+CAN=$(node --input-type=module -e "import { settings } from '$ROOT/src/lib.mjs'; console.log(settings().abilities.can.join(', '))")
+CANNOT=$(node --input-type=module -e "import { settings } from '$ROOT/src/lib.mjs'; console.log(settings().abilities.cannot.join(', '))")
+HINT="Project context is not loaded into this chat ahead of time. Do not answer about a project from memory."
+[[ $BOARD != - ]] && HINT="Project context is not loaded into this chat ahead of time. When $OWNER asks about a project, read it first: the one-page board is $BOARD. Say what you read; do not answer about a project from memory."
+[[ $BOARD != - && $NOTES != - ]] && HINT="Project context is not loaded into this chat ahead of time. When $OWNER asks about a project, read it first: the one-page board is $BOARD and each project has a subfolder in $NOTES with dated notes, newest last by name. Say what you read; do not answer about a project from memory."
+ABOUT="About you: you are a local open model (Qwen) running on $OWNER's own Mac through Local Switchboard. You are not Claude and nothing here goes to Anthropic. If asked what you are, say that in one line. Do not run commands to find out. What you can do in this chat: $CAN. What you can NOT do in this chat, and must never claim or offer: $CANNOT. The rulebook you were given (CLAUDE.md) was written for $OWNER's normal Claude sessions. Follow its rules about style and care, but where it lists tools, connectors, machines or automatic habits, it is describing those sessions, not you. Work that needs something you lack is passed to Claude in a new tab by Switchboard on its own; you do not open tabs and you do not hand work off yourself. If asked what you can do or what you have access to, answer from the two lists in this paragraph and nothing else. $HINT"
+EXTRA=(--append-system-prompt "$ABOUT")
+[[ -x $SHOW ]] && EXTRA=(--append-system-prompt "$ABOUT Pictures: to show $OWNER a picture, a video or the camera, run exactly one command with the Bash tool: $SHOW <full path to a picture or video file, or the word camera, or the word off to close the pane>. It draws in a pane by the chat and prints one line saying what happened. Repeat that one line and nothing more. Never paste or draw a picture as text, never describe what the pane shows, and never say you showed something unless that command ran and printed its line.")
+# Only the tools the local model can really use here. Without this Claude Code also offers a menu of extras (web search, schedules,
+# messaging other sessions) that do not work on a local model; the 9B found that menu and listed it as its own abilities (12/18).
+EXTRA+=(--tools "Bash,Edit,Read,Write,Glob,Grep,Skill" --strict-mcp-config)
+if [[ $# -gt 0 && $1 != -* ]] || [[ ! -t 0 ]]; then exec claude $EXTRA -p "$@"; fi
+exec claude $EXTRA "$@"
