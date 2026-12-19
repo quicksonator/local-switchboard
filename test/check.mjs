@@ -8,6 +8,8 @@ const PROXY = `http://127.0.0.1:${process.env.SB_PORT || 8086}`;
 let failed = 0;
 const line = (ok, name, detail = '') => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  (' + detail + ')' : ''}`); };
 // The checks run on a made-up person and project (test/fixtures), never on your own local.json.
+// The model files are the one thing taken from your own local.json: the made-up person has no models.
+try { const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'local.json'), 'utf8')).models || {}, at = p => p.replace(/^~(?=\/)/, os.homedir()); if (m.small) process.env.SB_MODEL_SMALL ||= at(m.small); if (m.big) process.env.SB_MODEL_BIG ||= at(m.big); } catch {}
 process.env.SB_LOCAL = path.join(ROOT, 'test', 'fixtures', 'local.json');
 const env = { ...process.env, SB_TEST: '1', SB_OPEN: 'print' };
 

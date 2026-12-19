@@ -124,8 +124,8 @@ function byPath(text) {
   const found = [...text.matchAll(/["'“]((?:~|\/(?:Users|Volumes|private|tmp|var|opt|Applications))\/[^"'”\n]+)["'”]|((?:~|\/(?:Users|Volumes|private|tmp|var|opt|Applications))\/(?:\\ |[^\s,;:!?)"'])+)/g)].map(m => (m[1] || m[2]).replace(/\\ /g, ' ').replace(/[.]+$/, '')), out = [], seen = new Set();
   for (const raw of found.slice(0, 4)) {
     const p = path.resolve(raw.replace(/^~/, os.homedir())), shown = p.replace(os.homedir(), '~'); if (seen.has(p)) continue; seen.add(p);
+    if (isPrivate(p)) { out.push({ shown, why: 'that place holds keys or settings, and those stay out of the chat' }); continue; }   // refused whether or not it exists
     let st; try { st = fs.statSync(p); } catch { continue; }       // not a real path: leave the message alone
-    if (isPrivate(p)) { out.push({ shown, why: 'that place holds keys or settings, and those stay out of the chat' }); continue; }
     if (st.isDirectory()) { let names = []; try { names = fs.readdirSync(p).filter(n => !n.startsWith('.')).slice(0, 200); } catch {} out.push({ shown: shown + ' (a folder: the names in it, not the contents)', text: names.join('\n') || '(empty)', cut: false }); continue; }
     if (st.size > 3e7) { out.push({ shown, why: 'it is over 30 MB' }); continue; }
     const r = toText(p, p); out.push(r.why ? { shown, why: r.why } : { shown, text: r.text, cut: r.cut });

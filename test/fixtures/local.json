@@ -1,0 +1,11 @@
+{
+  "owner": "Sam",
+  "notes": { "board": "notes/_BOARD.md", "handoffs": "notes", "vault": "vault" },
+  "projects": [ { "name": "Harbor Lights", "folder": "harbor-lights", "words": ["harbor lights"] } ],
+  "reference": [ { "name": "Harbor Lights", "words": ["harbor lights"], "handoffs": "harbor-lights", "vault": ["harbor-lights.md"] } ],
+  "core": ["about-me.md"],
+  "cannot": ["the studio render machine"],
+  "protect": [ ["~/studio-system", "the studio system folder"] ],
+  "blockCommands": ["deploy-prod\\.sh"],
+  "privatePaths": ["/harbor-lights/keys/"]
+}

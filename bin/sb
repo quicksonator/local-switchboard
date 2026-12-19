@@ -22,8 +22,8 @@ OWNER=${MINE[1]:-the user}; BOARD=${MINE[2]:--}; NOTES=${MINE[3]:--}
 SHOW=${SB_SHOW:-${MINE[4]:--}}
 # The two model files (GGUF). Set them in local.json under "models", or with SB_MODEL_SMALL and SB_MODEL_BIG.
 M9=${SB_MODEL_SMALL:-${MINE[5]:--}}; M27=${SB_MODEL_BIG:-${MINE[6]:--}}
-[[ $M9 == - ]] && M9=$HOME/models/qwen3.5-9b-abliterated/Huihui-Qwen3.5-9B-abliterated.Q5_K_M.gguf
-[[ $M27 == - ]] && M27=$HOME/models/qwen3.8-27b-coder-abliterated/Huihui-Qwen3.8-27B-Coder390-EfficientThink-abliterated.Q4_K_M.gguf
+[[ $M9 == - ]] && M9=$HOME/models/qwen3.5-9b/model.Q5_K_M.gguf
+[[ $M27 == - ]] && M27=$HOME/models/qwen3.8-27b-coder/model.Q4_K_M.gguf
 
 say() { print -u2 -- "sb: $*" }
 model_up() { curl -s -m 2 http://127.0.0.1:$MODEL_PORT/health 2>/dev/null | grep -q '"ok"' }

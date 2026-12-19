@@ -1,5 +1,11 @@
 # Switchboard changes
 
+## 0.11.1, 12/19/2026
+Fixes from the first install on someone else's Mac.
+- The made-up settings the checks run on (`test/fixtures/local.json`) were missing from GitHub, because the ignore rule hid every file of that name. The rule now covers only your own `local.json`.
+- The checks and `sb` no longer fall back to one person's model file names. Set your two model files in `local.json`; the checks use those.
+- A path that holds keys or settings is refused whether or not it exists on your Mac.
+
 ## 0.11.0, 12/19/2026
 - A Codex job that hits the usage limit waits for the time Codex gives and starts by itself, instead of failing. The jobs box shows when, with Start now and Cancel, and the chat gets a line saying so. A waiting job survives a restart of Switchboard. It tries twice.
 - Fixed: a model started by the checks or the terminal chat could leave the "resting" flag behind.
