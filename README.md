@@ -106,6 +106,7 @@ In the window:
 - A status strip at the bottom left shows this Mac's memory (with a warning when macOS says it is tight), which model is loaded and how much it holds, how full the open chat is, and the tokens today's background jobs used. Hover a line for more. Switchboard reads these from the Mac and the model server; the model is never asked.
 - Free up memory: a button in the status strip unloads the model so the Mac gets its memory back (`sb rest` from a terminal). The next message, in the window or the terminal chat, loads it again in about ten seconds for the small model. It also rests by itself after 30 idle minutes; change or turn that off in Settings.
 - Check this: under every local reply. It sends that one answer and its question to Claude or Codex as a small read-only job, and the verdict ("Looks right", "Has errors" or "Can't tell", with the corrections) lands in the chat. Pick who checks in Settings.
+- Waiting for usage: a Codex job that hits your plan's usage limit doesn't fail. Codex says when usage returns, and the job waits and starts by itself then, as long as Switchboard is running. The box shows the time, with Start now and Cancel. It tries twice, then gives up.
 - Background jobs are read and research only. A Codex job may edit files only when your message names one of your projects, and only inside that project's folder.
 - Switchboard asks before it starts a job. "No, and don't ask again" silences that kind of work.
 - Help in the top bar lists the rest.
@@ -157,6 +158,7 @@ Test hand-offs with `SB_OPEN=print` so no tab opens.
 - A Codex background job that edits a project. A read-only Codex job has been seen working end to end, with its steps and token count in the status box. The editing kind has only been dry-run.
 - Waking a resting model from the terminal chat, and the idle rest firing by itself. The rest and wake they rely on are tested from the window.
 - A real "Check this" run. The checks only dry-run it.
+- A job that really waits out a usage limit. The checks fake the limit message; the wording Codex uses for the reset time has been seen once ("try again at 8:32 PM").
 - Any Mac other than the one it was built on, and any model other than the two above.
 - The big model beyond short jobs. It's slow on 36 GB.
 - Pictures, voice and web search in the local chat. None of them exist yet.

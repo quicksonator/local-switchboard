@@ -146,6 +146,9 @@ line(run(['find the current rental price for a 2.6mm LED wall in Denver']).inclu
     const t1c = JSON.parse(fs.readFileSync(path.join(dir, 'window', 't10.json'), 'utf8')), la = t1c.messages.find(m => m.role === 'assistant' && !m.by), ck0 = await postj('/api/check', { id: 't10', t: la.t }), ckj = (await (await fetch(url + '/api/jobs')).json()).jobs.pop();
     line(ck0.ok && ck0.service === 'Claude' && /^Check: /.test(ckj.ask) && ckj.write === false, 'window: "Check this" sends one answer for a fact check as a read-only job', ckj.ask.slice(0, 50));
     const s1 = await postj('/api/settings', { idleRest: 60, checker: 'Codex' }), s2 = await postj('/api/settings', { idleRest: 7 }); line(s1.idleRest === 60 && s1.checker === 'Codex' && s2.idleRest === 60, 'window: idle rest and who checks are settings, and odd values are refused');
+    await ask('t13', 'codex: [test:limit] what is the capital of Idaho'); const wj = (await (await fetch(url + '/api/jobs')).json()).jobs.pop(), wc = JSON.parse(fs.readFileSync(path.join(dir, 'window', 't13.json'), 'utf8')).messages.pop();
+    line(wj.status === 'waiting' && wj.at > Date.now() + 3e6 && wj.at < Date.now() + 4e6 && /starts by itself/.test(wc.text), 'window: a Codex job that hits the usage limit waits and is set to start when usage returns', wj.step);
+    const wx = await postj('/api/job/cancel', { job: wj.id }); line(wx.job.status === 'cancelled', 'window: a waiting job can be cancelled');
     const f = await fetch(url + '/api/state', { headers: { origin: 'http://example.com' } }); line(f.status === 403, 'window: another web page can not call it');
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'window', 't1.json'), 'utf8')); line(saved.messages.length === 4, 'window: the chat is saved on this Mac', `${saved.messages.length} messages`);
   } catch (err) { line(false, 'window: checks ran', String(err.message).slice(0, 100)); }

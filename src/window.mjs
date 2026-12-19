@@ -140,7 +140,7 @@ function byPath(text) {
 const BG_MODEL = process.env.SB_BG_MODEL || 'sonnet', JOBS = path.join(RUN, 'jobs.json'), procs = new Map();
 let jobs = []; try { jobs = JSON.parse(fs.readFileSync(JOBS, 'utf8')).map(j => ['running', 'paused'].includes(j.status) ? { ...j, status: 'failed', step: 'Switchboard was restarted while this was running', ended: Date.now() } : j); } catch {}
 const keepJobs = () => { try { saveFile(JOBS, JSON.stringify(jobs.slice(-80))); } catch {} };
-const pub = j => ({ id: j.id, chat: j.chat, write: !!j.write, service: j.service, model: j.model, ask: j.ask, where: j.where, step: j.step, status: j.status, started: j.started, ended: j.ended, tokIn: j.tokIn, tokOut: j.tokOut, tokNew: j.tokNew, tokCached: j.tokCached, final: !!j.final, cost: j.cost, models: j.models, turns: j.turns, warn: j.warn, canOpen: !!j.session });
+const pub = j => ({ id: j.id, chat: j.chat, write: !!j.write, service: j.service, model: j.model, ask: j.ask, where: j.where, step: j.step, status: j.status, at: j.at, started: j.started, ended: j.ended, tokIn: j.tokIn, tokOut: j.tokOut, tokNew: j.tokNew, tokCached: j.tokCached, final: !!j.final, cost: j.cost, models: j.models, turns: j.turns, warn: j.warn, canOpen: !!j.session });
 const doing = (name, i = {}) => name === 'Read' ? `Reading ${path.basename(String(i.file_path || 'a file'))}` : name === 'Glob' || name === 'Grep' ? `Searching files for ${String(i.pattern || '').slice(0, 40)}` : name === 'WebSearch' ? `Searching the web: ${String(i.query || '').slice(0, 60)}` : name === 'WebFetch' ? `Reading ${(() => { try { return new URL(i.url).host; } catch { return 'a web page'; } })()}` : `Using ${name}`;
 function jobLine(j, o) {
   if (o.type === 'system' && o.subtype === 'init') { j.session = o.session_id; j.step = 'Reading the brief'; }
@@ -195,7 +195,28 @@ async function startJob(c, text, label, cfg, { service = 'Claude', write = false
   for (const f of refs(text)) if (b.length < 60000) b += `\n\n[${f.name}${f.cut ? ', first part' : ''}]\n${f.text}`;   // your notes on the project ride along
   const j = { id: crypto.randomUUID().slice(0, 8), chat: c.id, service, write, model: service === 'Codex' ? (process.env.SB_CODEX_MODEL || '') : BG_MODEL, ask: text.replace(/\s+/g, ' ').slice(0, 160), where: name || dir.replace(os.homedir(), '~'), dir, step: 'Starting', status: 'running', started: Date.now(), tokIn: 0, tokOut: 0, turns: 0 };
   jobs.push(j); keepJobs();
-  if (process.env.SB_TEST || process.env.SB_OPEN === 'print') { j.status = 'done'; j.step = 'Dry run, nothing was sent'; j.result = `Dry run: this job would have gone to ${service} in the background${write ? ', allowed to change files in ' + j.where : ''}.`; endJob(j); return j; }
+  if (process.env.SB_TEST || process.env.SB_OPEN === 'print') { j.status = 'done'; j.step = 'Dry run, nothing was sent'; j.result = `Dry run: this job would have gone to ${service} in the background${write ? ', allowed to change files in ' + j.where : ''}.`; endJob(j); if (process.env.SB_TEST && /\[test:limit\]/.test(text)) { j.ended = undefined; j.result = "You've hit your usage limit. Try again at " + new Date(Date.now() + 3600e3).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.'; requeue(j, b); } return j; }
+  launch(j, b); return j;
+}
+// Codex says when its usage comes back ("try again at 8:32 PM"). A job that hits the limit waits for that time and starts by itself.
+function backAt(msg) {
+  const t = String(msg).match(/(\d{1,2}):(\d{2})\s*([AP]M)/i); if (!t) return null;
+  const d = new Date(), day = String(msg).match(/([A-Z][a-z]{2})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/);
+  if (day) { const x = new Date(`${day[1]} ${day[2]}, ${day[3]}`); if (!isNaN(x)) d.setFullYear(x.getFullYear(), x.getMonth(), x.getDate()); }
+  d.setHours((+t[1] % 12) + (/p/i.test(t[3]) ? 12 : 0), +t[2] + 2, 0, 0);   // two minutes of margin
+  if (!day && d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
+  return d.getTime() > Date.now() && d.getTime() - Date.now() < 8 * 864e5 ? d.getTime() : null;
+}
+const waits = new Map(), clock = t => new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+function arm(j) { clearTimeout(waits.get(j.id)); waits.set(j.id, setTimeout(() => { waits.delete(j.id); if (j.status !== 'waiting') return; j.status = 'running'; j.step = 'Starting'; j.at = undefined; keepJobs(); launch(j, j.brief); }, Math.max(0, j.at - Date.now()))); }
+function requeue(j, b) {
+  const at = backAt(j.result); if (!at || (j.tries || 0) >= 2) return false;
+  j.tries = (j.tries || 0) + 1; j.status = 'waiting'; j.at = at; j.brief = b; j.step = `Codex is at its usage limit. Starts by itself ${clock(at)}`; j.warn = undefined; j.result = undefined; j.isError = false; keepJobs(); arm(j);
+  const c = load(j.chat); c.messages.push({ role: 'sb', text: `Switchboard: Codex is at its usage limit, so this job is waiting. It starts by itself ${clock(at)}, as long as Switchboard is running then. Cancel it in the box at the bottom left if you'd rather not.`, t: Date.now() }); keep(c);
+  return true;
+}
+function launch(j, b) {
+  const { service, write, dir } = j;
   const env = { ...process.env }; for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_TELEMETRY']) delete env[k];
   const p = service === 'Codex'
     ? spawn('codex', ['exec', '--json', '--skip-git-repo-check', '-s', write ? 'workspace-write' : 'read-only', ...(j.model ? ['-m', j.model] : []), '-C', dir, b], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -204,10 +225,10 @@ async function startJob(c, text, label, cfg, { service = 'Claude', write = false
   p.stdout.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { (service === 'Codex' ? codexLine : jobLine)(j, JSON.parse(l)); } catch {} } });
   p.stderr.on('data', d => { err = (err + d).slice(-600); });
   p.on('error', e => { procs.delete(j.id); if (j.ended) return; j.status = 'failed'; j.step = `Couldn't start ${service} (` + e.message + ')'; endJob(j); });
-  p.on('close', () => { procs.delete(j.id); if (j.ended) return; j.status = j.cancelled ? 'cancelled' : j.result !== undefined && !j.isError ? 'done' : 'failed'; if (j.status === 'failed' && !j.result) j.step = err.trim().split('\n').pop()?.slice(0, 160) || `${service} stopped without an answer`; if (j.status === 'done') j.step = 'Done'; endJob(j); });
-  return j;
+  p.on('close', () => { procs.delete(j.id); if (j.ended) return; if (service === 'Codex' && !j.cancelled && j.isError && /usage limit|rate limit|try again at/i.test(j.result || '') && requeue(j, b)) return; j.status = j.cancelled ? 'cancelled' : j.result !== undefined && !j.isError ? 'done' : 'failed'; if (j.status === 'failed' && !j.result) j.step = err.trim().split('\n').pop()?.slice(0, 160) || `${service} stopped without an answer`; if (j.status === 'done') j.step = 'Done'; endJob(j); });
 }
-function cancelJob(j) { const p = procs.get(j.id); if (!p) return; j.cancelled = true; try { p.kill('SIGCONT'); p.kill('SIGTERM'); } catch {} }
+for (const j of jobs) if (j.status === 'waiting' && j.brief && j.at) arm(j);   // waiting jobs survive a restart
+function cancelJob(j) { if (j.status === 'waiting') { clearTimeout(waits.get(j.id)); waits.delete(j.id); j.status = 'cancelled'; j.cancelled = true; return endJob(j); } const p = procs.get(j.id); if (!p) return; j.cancelled = true; try { p.kill('SIGCONT'); p.kill('SIGTERM'); } catch {} }
 function pauseJob(j) { const p = procs.get(j.id); if (!p) return; try { if (j.status === 'paused') { p.kill('SIGCONT'); j.status = 'running'; } else if (j.status === 'running') { p.kill('SIGSTOP'); j.status = 'paused'; } } catch {} keepJobs(); }
 function openJob(j) {   // the full session, in a terminal tab, picked up where the background run left off
   if (!j.session || process.env.SB_TEST) return false;
@@ -385,9 +406,9 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/jobs') { const day = new Date().toDateString(); return json(res, { jobs: jobs.filter(j => !j.ended || Date.now() - j.ended < 12 * 3600e3).slice(-12).map(pub), today: jobs.filter(j => new Date(j.started).toDateString() === day).length }); }
     if (req.method === 'POST' && u.pathname.startsWith('/api/job/')) {
       const b = await body(req), act = u.pathname.slice(9), j = jobs.find(x => x.id === b.job);
-      if (act === 'stopall') { jobs.filter(x => procs.has(x.id)).forEach(cancelJob); return json(res, { ok: true }); }
+      if (act === 'stopall') { jobs.filter(x => procs.has(x.id) || x.status === 'waiting').forEach(cancelJob); return json(res, { ok: true }); }
       if (!j) return json(res, { error: 'no such job' }, 404);
-      if (act === 'cancel') cancelJob(j); else if (act === 'pause') pauseJob(j); else if (act === 'open') return json(res, { ok: openJob(j) }); else if (act === 'clear') { if (!procs.has(j.id)) { jobs = jobs.filter(x => x !== j); keepJobs(); } }
+      if (act === 'cancel') cancelJob(j); else if (act === 'pause') pauseJob(j); else if (act === 'open') return json(res, { ok: openJob(j) }); else if (act === 'now') { if (j.status === 'waiting') { j.at = Date.now(); arm(j); } } else if (act === 'clear') { if (j.status === 'waiting') cancelJob(j); if (!procs.has(j.id)) { jobs = jobs.filter(x => x !== j); keepJobs(); } }
       return json(res, { ok: true, job: pub(j) });
     }
     if (req.method === 'POST' && u.pathname === '/api/delete') { const b = await body(req); try { fs.unlinkSync(file(String(b.id || ''))); } catch {} return json(res, state()); }

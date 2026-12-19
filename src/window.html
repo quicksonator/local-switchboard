@@ -455,7 +455,7 @@ setInterval(drawVitals, 5000); setTimeout(drawVitals, 600);
 // ---- background jobs: one small box each, at the bottom of the left column ----
 let jobTimer = null, seenDone = new Set(), firstJobs = true;
 const span = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
-const STATUS = { running: 'working', paused: 'paused', done: 'done', failed: 'failed', cancelled: 'cancelled' };
+const STATUS = { waiting: 'waiting', running: 'working', paused: 'paused', done: 'done', failed: 'failed', cancelled: 'cancelled' };
 async function drawJobs() {
   let r; try { r = await (await fetch('/api/jobs')).json(); } catch { return; }
   const live = r.jobs.filter(j => !j.ended);
@@ -468,11 +468,12 @@ async function drawJobs() {
     d.querySelector('.jt span').textContent = j.service + (j.model ? ` (${j.model})` : '') + (j.write ? ' · can edit ' + j.where : ' · read only'); d.querySelector('.st').textContent = STATUS[j.status] || j.status;
     d.querySelector('.ja').textContent = j.ask; d.querySelector('.ja').title = j.ask;
     d.querySelector('.js').textContent = j.ended ? (j.status === 'done' ? 'Answer is in its chat' : j.step) : j.step;
-    d.querySelector('.jn').textContent = `${span((j.ended || Date.now()) - j.started)} · ${j.turns || 0} step${j.turns === 1 ? '' : 's'}${tok}`;
+    d.querySelector('.jn').textContent = j.status === 'waiting' ? 'not started yet' : `${span((j.ended || Date.now()) - j.started)} · ${j.turns || 0} step${j.turns === 1 ? '' : 's'}${tok}`;
     if (j.warn) d.querySelector('.jw').textContent = j.warn;
     const bar = d.querySelector('.jb'), btn = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = async () => { await fn(); drawJobs(); }; bar.appendChild(b); };
     const act = a => post('/api/job/' + a, { job: j.id });
-    if (!j.ended) { btn(j.status === 'paused' ? 'Resume' : 'Pause', () => act('pause')); btn('Cancel', () => act('cancel')); }
+    if (j.status === 'waiting') { btn('Start now', () => act('now')); bar.lastChild.title = 'Tries it now. If the service is still at its limit the job fails.'; btn('Cancel', () => act('cancel')); }
+    else if (!j.ended) { btn(j.status === 'paused' ? 'Resume' : 'Pause', () => act('pause')); btn('Cancel', () => act('cancel')); }
     btn('Show chat', async () => { const at = panes.find(p => p.chat.id === j.chat); if (at) { setFocus(at); if (!at.busy) await at.load(j.chat); } else if (!focus.busy) { await focus.load(j.chat); layout(); side(); } });
     if (j.canOpen && j.ended) { btn('Continue in ' + j.service, () => act('open')); bar.lastChild.title = `Opens a terminal tab with ${j.service}, picking up this job where it left off. That is a ${j.service} session on your ${j.service === 'Codex' ? 'ChatGPT' : 'Claude'} plan, not a local chat.`; }
     if (j.ended) btn('Clear', () => act('clear'));

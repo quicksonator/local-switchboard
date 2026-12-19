@@ -69,12 +69,13 @@ start_model() {   # start_model small|big : makes sure that model is the one loa
     if alive $RUN/server.pid; then say "switching the local model to the $NAME"; stop_one server "the other model" 2>/dev/null
     else say "a model server sb didn't start is already on port $MODEL_PORT. Using it as it is."; return 0; fi
   fi
-  model_up && return 0
+  model_up && { rm -f $RUN/resting; return 0 }
   say "loading the $NAME model"
   nohup llama-server -m $MODEL -c $((CTX*2)) --host 127.0.0.1 --port $MODEL_PORT -np 2 --reasoning-budget 0 > $RUN/server.log 2>&1 &
   echo $! > $RUN/server.pid; echo ${NAME%% *} > $RUN/model; disown
   for i in {1..180}; do model_up && break; alive $RUN/server.pid || { say "the model server stopped while loading. See $RUN/server.log"; return 1 }; sleep 1; done
   model_up || { say "the model didn't come up in 3 minutes. See $RUN/server.log"; return 1 }
+  rm -f $RUN/resting
 }
 case $1 in
   switch) start_model $2; R=$?; rm -f $RUN/resting; exit $R ;;

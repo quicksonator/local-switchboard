@@ -1,5 +1,9 @@
 # Switchboard changes
 
+## 0.11.0, 12/19/2026
+- A Codex job that hits the usage limit waits for the time Codex gives and starts by itself, instead of failing. The jobs box shows when, with Start now and Cancel, and the chat gets a line saying so. A waiting job survives a restart of Switchboard. It tries twice.
+- Fixed: a model started by the checks or the terminal chat could leave the "resting" flag behind.
+
 ## 0.10.0, 12/19/2026
 - Free up memory. A button in the status strip, and `sb rest` in a terminal, unload the model and hand its memory back to the Mac. The next message loads it again, from the window or the terminal chat (measured: under a second to rest, about nine seconds to wake the small model). On the test Mac this took memory in use from 24 GB to 16 GB.
 - Idle rest. After 30 minutes with no replies the model rests by itself. Settings has 15 minutes to 2 hours, or never.
