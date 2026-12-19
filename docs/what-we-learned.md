@@ -32,6 +32,10 @@ It turns a simple question into a project. Asked "is this my local model", it ra
 
 It writes where you didn't ask it to. Told to save an answer in the current folder, it sometimes saved it in the notes folder it had been told about, and once over the project board. Anything it can read and shouldn't change needs a rule in the guard.
 
+The model's memory grows through the day. Freshly loaded, the 9B held about 5 GB. After a day of chats it held 12 GB and macOS was reporting memory as tight. Unloading it takes under a second and loading it again takes about nine, so Switchboard now rests the model after 30 idle minutes and wakes it on the next message.
+
+Check a note's contents, not only its name. Notes ride along on jobs sent to outside services. Skipping files with "password" in the name isn't enough, because a venue note can have a wifi password on line 40. Switchboard now takes out lines that look like a password or key before a note goes anywhere.
+
 It makes things up when it summarises. Early briefs to Claude had background that nobody said. It also added a "Source" line naming notes it had never been given.
 
 ## How we changed its behaviour

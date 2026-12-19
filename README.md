@@ -84,6 +84,8 @@ sb routes          # where each kind of work goes right now
 sb dial 7          # trust the local model more (up) or less (down)
 sb auto            # hand off without asking; sb recommend = ask first
 sb status          # what's running
+sb rest            # unload the model to free memory; the next message loads it again
+sb wake            # load it again by hand
 sb stop            # stop everything
 sb help
 ```
@@ -152,7 +154,9 @@ Test hand-offs with `SB_OPEN=print` so no tab opens.
 
 ## What isn't proven yet
 
-- A Codex background job that finishes. The failure path is tested. The success path follows Codex's documented output and hasn't been seen working.
+- A Codex background job that edits a project. A read-only Codex job has been seen working end to end, with its steps and token count in the status box. The editing kind has only been dry-run.
+- Waking a resting model from the terminal chat, and the idle rest firing by itself. The rest and wake they rely on are tested from the window.
+- A real "Check this" run. The checks only dry-run it.
 - Any Mac other than the one it was built on, and any model other than the two above.
 - The big model beyond short jobs. It's slow on 36 GB.
 - Pictures, voice and web search in the local chat. None of them exist yet.

@@ -10,6 +10,7 @@
 #   sb note <change> | notes   save a change you want made to Switchboard; list the ones waiting
 #   sb update | test | rollback   open an update session; run the checks; go back to the last version that passed
 #   sb window           open the chat window in your browser (talk only, same local model)
+#   sb rest | wake      unload the model to free its memory; load it again (any message does that too)
 #   sb status | stop | log
 SELF=${0:A}; ROOT=${SELF:h:h}; RUN=$ROOT/run; CFG=$RUN/cfg
 MODEL_PORT=${SB_MODEL_PORT:-8085}; PORT=${SB_PORT:-8086}
