@@ -134,6 +134,7 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 #vitals .vr { display: flex; justify-content: space-between; gap: 8px; } #vitals .vr b { font-weight: 600; color: var(--ink); }
 #vitals .bar { height: 4px; border-radius: 2px; background: var(--line); margin: 3px 0 7px; overflow: hidden; } #vitals .bar i { display: block; height: 100%; background: var(--signal); border-radius: 2px; transition: width .4s; }
 #vitals .bar.tight i, #vitals .bar.critical i { background: var(--board); } #vitals .warn { color: var(--board); }
+#vitals button { background: none; border: 1px solid var(--line); border-radius: 5px; padding: 1px 7px; font: 11px var(--mono); color: var(--quiet); } #vitals button:hover { color: var(--ink); border-color: var(--quiet); } #vitals button:disabled { opacity: .5; }
 #vitals .vt { margin-top: 2px; overflow-wrap: anywhere; }
 .jhead { display: flex; align-items: center; gap: 8px; font: 600 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--quiet); padding: 0 6px 8px; }
 .jhead #jcount { font-weight: 400; letter-spacing: 0; text-transform: none; margin-right: auto; }
@@ -180,7 +181,7 @@ select#theme { background: none; border: 1px solid var(--line); border-radius: 6
   <section id="jobs" aria-label="Background jobs" hidden><div class="jhead"><span>Background jobs</span><span id="jcount"></span><button type="button" id="jstop" hidden>Stop all</button></div><div id="jlist"></div></section>
   <section id="vitals" aria-label="Status of this Mac and the model" hidden>
     <div class="vr"><span>Memory</span><b id="vmem"></b></div><div class="bar" id="vmembar"><i></i></div>
-    <div class="vr"><span>Model</span><b id="vmodel"></b></div>
+    <div class="vr"><span>Model</span><b id="vmodel"></b></div><div class="vr"><span id="vrest"></span><button type="button" id="vfree"></button></div>
     <div class="vr" style="margin-top:6px"><span>This chat</span><b id="vfill"></b></div><div class="bar" id="vfillbar"><i></i></div>
     <div class="vt" id="vtoday"></div>
   </section>
@@ -205,10 +206,12 @@ select#theme { background: none; border: 1px solid var(--line); border-radius: 6
 <dialog id="settings"><div class="help">
   <button type="button" class="x" id="setx">Close</button>
   <h2>Settings</h2>
-  <div style="color:var(--quiet)">How the window looks. Remembered on this Mac.</div>
+  <div style="color:var(--quiet)">How the window looks and behaves. Remembered on this Mac.</div>
   <div class="set">
     <label for="theme">Look</label><select id="theme"><option value="">Auto (follows the Mac)</option><option value="light">Light</option><option value="dark">Dark</option><option value="paper">Paper</option><option value="ocean">Ocean</option><option value="amber">Amber terminal</option><option value="win95">Old school Windows</option><option value="matrix">Matrix</option><option value="cyberpunk">Cyberpunk</option></select>
     <label for="size">Text size</label><select id="size"><option value="small">Small</option><option value="">Normal</option><option value="large">Large</option></select>
+    <label for="idle">Free the model's memory when idle</label><select id="idle"><option value="0">Never</option><option value="15">After 15 minutes</option><option value="30">After 30 minutes</option><option value="60">After 1 hour</option><option value="120">After 2 hours</option></select>
+    <label for="checker">"Check this" asks</label><select id="checker"><option>Claude</option><option>Codex</option></select>
   </div>
 </div></dialog>
 <dialog id="help"><div class="help">
@@ -223,6 +226,8 @@ select#theme { background: none; border: 1px solid var(--line); border-radius: 6
     <dt>~/folder/file.md</dt><dd>Type a file's path in your message and it is read for you. A folder path lists what is in it.</dd>
     <dt>where are we on ...</dt><dd>Answered from your project board.</dd>
     <dt>what can you do</dt><dd>The true list of what this chat can and can't do.</dd>
+    <dt>Check this</dt><dd>Under every local reply. Sends that one answer to Claude or Codex for a fact check; the verdict lands in the chat.</dd>
+    <dt>Free up memory</dt><dd>Bottom left. Unloads the model so the Mac gets its memory back. The next message loads it again. It also rests by itself after an idle spell (Settings).</dd>
     <dt>Copy · Save as file</dt><dd>Under every reply. Saved files go to Documents/Switchboard.</dd>
     <dt>9B fast · 27B deep</dt><dd>Which local model answers. The 27B is slower and needs spare memory.</dd>
     <dt>Settings</dt><dd>The look (light, dark, Paper, Ocean, Amber terminal, Old school Windows, Matrix, Cyberpunk) and text size.</dd>
@@ -305,6 +310,7 @@ function Pane() {
       const a = document.createElement('div'); a.className = 'acts'; d.appendChild(a); d._text = () => m.text;
       const btn = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = async () => { const was = b.textContent; b.textContent = await fn() || was; setTimeout(() => { b.textContent = was; }, 2600); }; a.appendChild(b); };
       btn('Copy', async () => { try { await navigator.clipboard.writeText(d._text()); return 'Copied'; } catch { const ta = document.createElement('textarea'); ta.value = d._text(); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok ? 'Copied' : "Couldn't copy"; } });
+      if (!m.by && m.t) { btn('Check this', async () => { const r = await post('/api/check', { id: P.chat.id, t: m.t }); if (r.ok) { note(`Sent to ${r.service} for a fact check, as a background job. The verdict lands in this chat.`); drawJobs(); } return r.ok ? 'Sent' : (r.error || "Couldn't send"); }); a.lastChild.title = 'Sends this one answer and its question to ' + (st.checker || 'Claude') + ' for a quick fact check. Uses a small amount of your ' + (st.checker === 'Codex' ? 'ChatGPT' : 'Claude') + ' plan. Change who checks in Settings.'; }
       btn('Save as file', async () => { const r = await post('/api/save', { text: d._text(), title: P.chat.title || (P.chat.messages.find(x => x.role === 'user') || {}).text }); if (r.path) note('Saved to ' + r.path + ' and shown in Finder.'); return r.path ? 'Saved' : "Couldn't save"; });
     }
     if (m.offer) { const o = document.createElement('div'); o.className = 'offer'; for (const k of m.offer) { const b = document.createElement('button'); b.type = 'button'; b.textContent = OFFER[k]; b.onclick = () => { o.remove(); run({ how: k }); }; o.appendChild(b); } d.appendChild(o); }
@@ -421,7 +427,8 @@ $('split').onclick = () => { addPane(); side(); };
 $('theme').value = document.documentElement.dataset.theme || ''; $('theme').onchange = () => { const v = $('theme').value; if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; try { v ? localStorage.setItem('sb-theme', v) : localStorage.removeItem('sb-theme'); } catch {} };
 $('reload').onclick = () => location.reload();
 $('size').value = document.documentElement.dataset.size || ''; $('size').onchange = () => { const v = $('size').value; if (v) document.documentElement.dataset.size = v; else delete document.documentElement.dataset.size; try { v ? localStorage.setItem('sb-size', v) : localStorage.removeItem('sb-size'); } catch {} };
-$('setb').onclick = () => $('settings').showModal(); $('setx').onclick = () => $('settings').close(); $('settings').onclick = e => { if (e.target === $('settings')) $('settings').close(); };
+$('idle').onchange = async () => { st = await post('/api/settings', { idleRest: Number($('idle').value) }); drawVitals(); }; $('checker').onchange = async () => { st = await post('/api/settings', { checker: $('checker').value }); };
+$('setb').onclick = () => { $('idle').value = String(st.idleRest ?? 30); $('checker').value = st.checker || 'Claude'; $('settings').showModal(); }; $('setx').onclick = () => $('settings').close(); $('settings').onclick = e => { if (e.target === $('settings')) $('settings').close(); };
 // ---- status strip: this Mac's memory, the model, how full the open chat is, today's job tokens ----
 async function drawVitals() {
   if (document.hidden) return;
@@ -431,7 +438,9 @@ async function drawVitals() {
   $('vmem').textContent = `${gb(v.mem.used)} of ${gb(v.mem.total)} GB` + (v.mem.level !== 'ok' ? ` · ${v.mem.level}` : ''); $('vmem').className = v.mem.level === 'ok' ? '' : 'warn';
   $('vmem').title = `${gb(v.mem.total - v.mem.used)} GB free for other apps` + (v.mem.model ? `. The local model is holding ${gb(v.mem.model)} GB.` : '') + (v.mem.level !== 'ok' ? ' macOS reports memory is ' + v.mem.level + ': close something before opening a big app.' : '');
   $('vmembar').className = 'bar ' + v.mem.level; $('vmembar').firstChild.style.width = Math.round(100 * v.mem.used / v.mem.total) + '%';
-  $('vmodel').textContent = !v.model.up ? 'not running' : `${v.model.name}${v.mem.model ? ' · ' + gb(v.mem.model) + ' GB' : ''} · ${v.model.busy ? 'working' : 'idle'}`; $('vmodel').className = v.model.up ? '' : 'warn';
+  $('vmodel').textContent = v.model.resting ? `${v.model.name} · resting` : !v.model.up ? 'not running' : `${v.model.name}${v.mem.model ? ' · ' + gb(v.mem.model) + ' GB' : ''} · ${v.model.busy ? 'working' : 'idle'}`; $('vmodel').className = v.model.up || v.model.resting ? '' : 'warn';
+  if (!vbusy) { $('vfree').hidden = !v.model.up && !v.model.resting; $('vfree').textContent = v.model.resting ? 'Wake now' : 'Free up memory'; $('vfree').dataset.do = v.model.resting ? 'wake' : 'rest'; $('vfree').title = v.model.resting ? 'Loads the model now. Your next message does this by itself.' : `Unloads the model so its memory goes back to the Mac${v.mem.model ? ' (about ' + gb(v.mem.model) + ' GB)' : ''}. It loads again on your next message, here or in the terminal chat.`; }
+  $('vrest').textContent = v.model.resting ? 'memory freed · wakes on your next message' : v.model.up && v.model.idleRest ? `rests after ${v.model.idleRest} min idle` : '';
   $('vmodel').title = v.model.speed ? `Last reply came at about ${Math.round(v.model.speed * 0.75)} words a second.` : 'Speed shows here after the next reply.';
   const f = v.fill == null ? 0 : Math.round(100 * v.fill); $('vfill').textContent = v.fill == null ? 'empty' : f >= 100 ? 'full' : f + '% full'; $('vfill').className = f >= 85 ? 'warn' : '';
   $('vfill').title = f >= 100 ? 'This chat is longer than the model can hold. The oldest turns are being dropped: start a new chat for a new topic.' : f >= 85 ? 'Nearly full. Past 100% the oldest turns drop off: a new chat will answer better.' : 'How much of the room the model has for this chat is used. Attached files and notes count.';
@@ -439,6 +448,8 @@ async function drawVitals() {
   const t = Object.entries(v.today).map(([s, x]) => `${s}: ${x.jobs} job${x.jobs === 1 ? '' : 's'}, ${k(x.read)} read, ${k(x.written)} written`);
   $('vtoday').textContent = t.length ? 'Today · ' + t.join(' · ') : 'No Claude or Codex jobs today'; $('vtoday').title = 'Tokens used by background jobs started from this window today. Sessions you run outside Switchboard are not counted.';
 }
+let vbusy = false;
+$('vfree').onclick = async () => { const what = $('vfree').dataset.do; vbusy = true; $('vfree').disabled = true; $('vfree').textContent = what === 'wake' ? 'Waking…' : 'Freeing…'; const r = await post('/api/' + what, {}); vbusy = false; $('vfree').disabled = false; if (r.error) $('vrest').textContent = r.error; drawVitals(); };
 setInterval(drawVitals, 5000); setTimeout(drawVitals, 600);
 
 // ---- background jobs: one small box each, at the bottom of the left column ----

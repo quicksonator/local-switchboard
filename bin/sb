@@ -39,6 +39,9 @@ stop_one() {   # stops it and waits until it is really gone, so the next start c
 }
 
 case $1 in
+  rest)   # frees the model's memory. It is loaded again by the next message (sb wake does it by hand).
+    if alive $RUN/server.pid; then stop_one server "the local model. Its memory is free; the next message loads it again"; touch $RUN/resting
+    else say "no local model that sb started is running"; fi; exit 0 ;;
   stop) stop_one window "the chat window"; stop_one proxy "the go-between"; stop_one server "the local model"; rm -f $RUN/model; exit 0 ;;
   log)  tail -n ${2:-20} $RUN/proxy.log; exit 0 ;;
   status)
@@ -73,7 +76,8 @@ start_model() {   # start_model small|big : makes sure that model is the one loa
   model_up || { say "the model didn't come up in 3 minutes. See $RUN/server.log"; return 1 }
 }
 case $1 in
-  switch) start_model $2; exit $? ;;
+  switch) start_model $2; R=$?; rm -f $RUN/resting; exit $R ;;
+  wake) [[ "$(<$RUN/model 2>/dev/null)" == 27B ]] && start_model big || start_model small; R=$?; rm -f $RUN/resting; exit $R ;;
   auto|recommend|dial|routes|try|note|notes|update) exec node $ROOT/src/ctl.mjs "$@" ;;
   rollback) exec zsh $ROOT/test/rollback.sh ;;
   window)   # the chat window: a page served from this Mac only, talking to whichever local model is loaded

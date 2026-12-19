@@ -4,7 +4,7 @@
 // 2. Watchdog: step limit, loop breaker, context guard. These are enforced here, never left to the model.
 // 3. Warm-up: replays the last opening block for a folder so the first real message is fast.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url'; import { execFile } from 'node:child_process';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUN = process.env.SB_RUN || path.join(ROOT, 'run');
@@ -114,7 +114,7 @@ const cwdOf = sys => (sys.match(/(?:Primary )?[Ww]orking directory: ([^\n]+)/) |
 const key = cwd => crypto.createHash('sha1').update(cwd).digest('hex').slice(0, 16);
 const size = j => j.system.length + JSON.stringify(j.tools || []).length + JSON.stringify(j.messages).length;
 
-function forward(req, res, body, onDone) {
+function forward(req, res, body, onDone, woke) {
   const h = { ...req.headers, host: `${UP.host}:${UP.port}`, 'content-length': body.length };
   const up = http.request({ ...UP, method: req.method, path: req.url, headers: h }, r => {
     res.writeHead(r.statusCode, r.headers);
@@ -122,7 +122,10 @@ function forward(req, res, body, onDone) {
     r.on('data', c => { if (onDone) tail = (tail + c.toString()).slice(-200000); res.write(c); });
     r.on('end', () => { res.end(); onDone?.(r.statusCode, tail); });
   });
-  up.on('error', e => { res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'Local model server is not answering: ' + e.message } })); });
+  up.on('error', e => {
+    // The model was put to rest to free memory: load it again and send this message on, once.
+    if (!woke && e.code === 'ECONNREFUSED' && fs.existsSync(path.join(RUN, 'resting'))) { log({ ev: 'wake' }); return execFile(path.join(ROOT, 'bin', 'sb'), ['wake'], { timeout: 200000 }, () => forward(req, res, body, onDone, true)); }
+    res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: 'Local model server is not answering: ' + e.message } })); });
   up.end(body);
 }
 

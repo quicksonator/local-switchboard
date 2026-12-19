@@ -1,7 +1,7 @@
 // Local Switchboard hand-off: settings, job labels, routing, briefs, opening a session, and the sb commands.
 // Used by route.mjs (runs on every message), check.mjs (runs at the end of every job) and ctl.mjs (the sb command line).
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
-import { execFileSync, spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { execFileSync, execFile, spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { LOCAL, OWNER } from './local.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -247,6 +247,16 @@ export const currentModel = () => { try { return fs.readFileSync(path.join(RUN, 
 export function switchModel(want) {
   execFileSync(path.join(ROOT, 'bin', 'sb'), ['switch', want === '27B' ? 'big' : 'small'], { timeout: 170000, stdio: 'pipe' });
 }
+
+// Resting: the model is unloaded to give its memory back to the Mac, and loaded again by the next message.
+const sbCmd = args => new Promise(res => execFile(path.join(ROOT, 'bin', 'sb'), args, { timeout: 200000 }, (e, o, err) => res(e ? String(err || e.message).trim().split('\n').pop() : '')));
+export const modelUp = async () => { try { return (await fetch(MODEL_URL + '/health', { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+export const resting = () => fs.existsSync(path.join(RUN, 'resting'));
+export const restModel = () => sbCmd(['rest']);
+let waking = null;
+export const wakeModel = () => waking || (waking = sbCmd(['wake']).finally(() => { waking = null; }));
+// When the model last did real work, for the window or the terminal chat: its server writes its log on every reply.
+export const lastModelUse = () => { try { return fs.statSync(path.join(RUN, 'server.log')).mtimeMs; } catch { return Date.now(); } };
 
 // ---- a job waiting on your call (Recommend mode) ----
 const pendFile = s => path.join(PENDING, `${s || 'default'}.json`);

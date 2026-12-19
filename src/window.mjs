@@ -7,7 +7,7 @@ import { LOCAL, OWNER } from './local.mjs';
 import { execFileSync, execFile, spawn } from 'node:child_process';
 import { brief, projectFolder, scrub, saveFile } from './lib.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
-import { switchModel } from './lib.mjs';
+import { switchModel, modelUp, resting, restModel, wakeModel, lastModelUse } from './lib.mjs';
 import { ROOT, RUN, settings, save, classify, decide, isTalk, isFollowUp, wantsItDone, handOff, whereName, currentModel, version } from './lib.mjs';
 
 const PORT = Number(process.env.SB_WINDOW_PORT || 8087);
@@ -22,7 +22,7 @@ const keep = c => { c.t = Date.now(); saveFile(file(c.id), JSON.stringify(c)); }
 const list = () => fs.readdirSync(CHATS).filter(f => f.endsWith('.json')).map(f => { try { const c = JSON.parse(fs.readFileSync(path.join(CHATS, f), 'utf8')); return { id: c.id, title: c.title || 'New chat', t: c.t }; } catch { return null; } }).filter(Boolean).sort((a, b) => b.t - a.t);
 const state = () => { const c = settings();
   let build = 0; try { build = Math.round(fs.statSync(PAGE).mtimeMs); } catch {}
-  return { model: currentModel(), mode: c.mode, dial: c.dial, version: version(), build, chats: list() }; };
+  return { model: currentModel(), mode: c.mode, dial: c.dial, idleRest: c.idleRest ?? 30, checker: c.checker === 'Codex' ? 'Codex' : 'Claude', version: version(), build, chats: list() }; };
 
 // What the model is told. Short on purpose, and it does not get the rulebook: reading that is what made it claim Gmail and the nodes.
 const system = (about = core()) => `You are a local open model (Qwen) running on ${OWNER}'s own Mac, in the Local Switchboard chat window. You are not Claude and nothing here leaves this Mac.
@@ -217,7 +217,22 @@ function openJob(j) {   // the full session, in a terminal tab, picked up where 
 const SAY_SEND = /^(please )?(send (it|this|that)?\s*(up )?(to )?claude|use claude|open (a )?claude( tab)?|run (it|this|that)?\s*in (the )?background|background (it|this|that)?)[.!]?$/i;
 
 // One message from the page. how: 'auto' (size it up), 'here' (answer in the window whatever it is), 'send' (hand it to Claude).
+// The model may be resting (unloaded to free memory). Any message wakes it first.
+async function awake(out) {
+  if (await modelUp()) return;
+  if (!resting()) return;   // down for some other reason: the usual "couldn't reach the local model" line covers it
+  send(out, { type: 'stage', text: `Waking the ${currentModel()} model, this takes ${currentModel() === '27B' ? 'a minute or so' : '10 to 30 seconds'}` });
+  const err = await wakeModel(); if (err) send(out, { type: 'sb', text: `Switchboard: couldn't wake the local model. ${err.slice(0, 140)}` });
+}
+// Idle rest: after a quiet spell the model is unloaded on its own. Minutes are `idleRest` in settings, 0 for never.
+if (!process.env.SB_TEST) setInterval(async () => {
+  const mins = settings().idleRest ?? 30; if (!mins || resting() || Date.now() - lastModelUse() < mins * 60000 || Date.now() - startedAt < mins * 60000) return;
+  try { const sl = await (await fetch(MODEL_URL + '/slots', { signal: AbortSignal.timeout(1500) })).json(); if (sl.some(x => x.is_processing)) return; } catch { return; }
+  await restModel();
+}, 60000).unref();
+const startedAt = Date.now();
 async function turn({ id, text, how: how0 = 'auto', files = [] }, out) {
+  await awake(out);
   let how = how0;
   const cfg = settings(), c = load(id);
   // "send to claude" or "run it in the background", typed: acts on the message before it, and lifts a "don't ask again" for that kind.
@@ -306,7 +321,7 @@ async function vitals(chatId) {
   const day = new Date().toDateString(), today = {};
   for (const j of jobs) if (new Date(j.started).toDateString() === day) { const t = today[j.service] = today[j.service] || { jobs: 0, read: 0, written: 0 }; t.jobs++; t.read += j.tokIn || 0; t.written += j.tokOut || 0; }
   let fill = null; if (chatId && /^[\w-]+$/.test(chatId) && fs.existsSync(file(chatId))) fill = Math.min(1, JSON.stringify(asModel(load(chatId))).length / ROOM);
-  return { mem, model: { name: currentModel(), up, busy, speed: lastSpeed && lastSpeed.model === currentModel() ? lastSpeed.tps : null }, fill, today };
+  return { mem, model: { name: currentModel(), up, busy, resting: !up && resting(), idleRest: settings().idleRest ?? 30, speed: lastSpeed && lastSpeed.model === currentModel() ? lastSpeed.tps : null }, fill, today };
 }
 
 const body = (req, max = 2e6) => new Promise(res => { let b = ''; req.on('data', d => { b += d; if (b.length > max) req.destroy(); }); req.on('end', () => { try { res(JSON.parse(b || '{}')); } catch { res({}); } }); });
@@ -326,6 +341,8 @@ http.createServer(async (req, res) => {
       const b = await body(req), patch = {};
       if (b.mode === 'auto' || b.mode === 'recommend') patch.mode = b.mode;
       if (Number.isInteger(b.dial) && b.dial >= 0 && b.dial <= 10) patch.dial = b.dial;
+      if ([0, 15, 30, 60, 120].includes(b.idleRest)) patch.idleRest = b.idleRest;
+      if (b.checker === 'Claude' || b.checker === 'Codex') patch.checker = b.checker;
       save(patch); return json(res, state());
     }
     if (req.method === 'POST' && u.pathname === '/api/file') {   // a file dropped on the page comes in, is turned into text, and is not kept
@@ -353,6 +370,16 @@ http.createServer(async (req, res) => {
       }
       try { switchModel(want); } catch (e) { return json(res, { ...state(), error: `Couldn't load the ${want}. ` + String(e.stderr || e.message).trim().split('\n').pop().slice(0, 120) }); }
       return json(res, state());
+    }
+    if (req.method === 'POST' && u.pathname === '/api/rest') { const err = await restModel(); return json(res, { ok: !err, error: err || undefined }); }
+    if (req.method === 'POST' && u.pathname === '/api/wake') { const err = await wakeModel(); return json(res, { ok: !err, error: err || undefined }); }
+    if (req.method === 'POST' && u.pathname === '/api/check') {   // a second opinion on one local answer, from Claude or Codex, as a small background job
+      const b = await body(req), c = load(String(b.id || '')), i = c.messages.findIndex(m => m.role === 'assistant' && m.t === b.t);
+      if (i < 0) return json(res, { error: 'That reply is no longer in the chat.' }, 400);
+      const q = [...c.messages.slice(0, i)].reverse().find(m => m.role === 'user')?.text || '', cfg = settings(), service = cfg.checker === 'Codex' ? 'Codex' : 'Claude';
+      const ask = `Fact-check an answer that a small local model gave. Check its factual claims, searching the web where that helps. Do not redo the task or rewrite the answer. Reply in exactly this shape: the first line is one of "Looks right", "Has errors" or "Can't tell"; then at most five short bullets, each naming one error and the correct fact, or what could not be checked. Nothing else.\n\nThe question was:\n${q.slice(0, 4000)}\n\nThe answer to check:\n${c.messages[i].text.slice(0, 12000)}`;
+      const j = await startJob(c, ask, 'research', cfg, { service }); j.ask = 'Check: ' + (q || c.messages[i].text).replace(/\s+/g, ' ').slice(0, 150); keepJobs();
+      return json(res, { ok: true, service, job: j.id });
     }
     if (req.method === 'GET' && u.pathname === '/api/vitals') return json(res, await vitals(u.searchParams.get('chat')));
     if (req.method === 'GET' && u.pathname === '/api/jobs') { const day = new Date().toDateString(); return json(res, { jobs: jobs.filter(j => !j.ended || Date.now() - j.ended < 12 * 3600e3).slice(-12).map(pub), today: jobs.filter(j => new Date(j.started).toDateString() === day).length }); }

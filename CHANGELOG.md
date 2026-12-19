@@ -1,5 +1,10 @@
 # Switchboard changes
 
+## 0.10.0, 12/19/2026
+- Free up memory. A button in the status strip, and `sb rest` in a terminal, unload the model and hand its memory back to the Mac. The next message loads it again, from the window or the terminal chat (measured: under a second to rest, about nine seconds to wake the small model). On the test Mac this took memory in use from 24 GB to 16 GB.
+- Idle rest. After 30 minutes with no replies the model rests by itself. Settings has 15 minutes to 2 hours, or never.
+- Check this. A button under every local reply sends that answer and its question to Claude or Codex for a fact check, as a read-only background job. The verdict lands in the chat. Settings picks who checks.
+
 ## 0.9.0, 12/19/2026
 - Status strip at the bottom left of the chat window, refreshed every five seconds: memory used on this Mac and a warning when macOS reports it tight, the loaded model with the memory it holds and whether it is working, how full the open chat is (past 100% the oldest turns drop off), and the tokens Claude and Codex background jobs used today. Hovering shows free memory and the speed of the last reply.
 - It counts only jobs started from the window, not sessions you run elsewhere.
