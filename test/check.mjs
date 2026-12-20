@@ -92,7 +92,22 @@ line(run(['sb routes']).includes('Hand-off is on'), 'chat: an sb command is answ
 line(run(['find the current rental price for a 2.6mm LED wall in Denver']).includes('This would go to Claude'), 'chat: a research request is handed off, with a brief');
 
 // questions about a job are answered, not handed off; real requests still go out
-{ const { scrub, saveFile } = await import(path.join(ROOT, 'src', 'lib.mjs'));
+{ const { scrub, saveFile, saveWork, workOrder } = await import(path.join(ROOT, 'src', 'lib.mjs'));
+  { const w = workOrder(['Build the game after the tests pass.']), plain = workOrder(); line(/5\. Build the game after the tests pass\./.test(w) && /Work order: /.test(w) && /Do not commit, push/.test(w) && !/Build the game/.test(plain) && /^6\. Start your reply/m.test(plain), "edit jobs: the fixed steps are added, with the project's own steps in the middle"); }
+  { // saving a job's work: a made-up project with its own git history and a made-up remote, both in a temp folder
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-savework-')), repo = path.join(base, 'proj'), remote = path.join(base, 'remote.git');
+    const g = (d, ...a) => execFileSync('git', ['-C', d, '-c', 'user.name=Sam', '-c', 'user.email=sam@example.com', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    fs.mkdirSync(repo); execFileSync('git', ['init', '-q', '--bare', remote]); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'user.name', 'Sam'); g(repo, 'config', 'user.email', 'sam@example.com');
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n'); g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'start'); g(repo, 'remote', 'add', 'origin', remote); g(repo, 'push', '-q', 'origin', 'main'); g(repo, 'checkout', '-q', '-b', 'work');
+    line(/nothing to save/.test(saveWork(repo, 'work', 'x')), 'saving work: nothing changed means nothing is saved');
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'two\n'); const r1 = saveWork(repo, 'work', 'change the greeting');
+    line(/saved as checkpoint \w+ and pushed to "work"/.test(r1) && g(remote, 'log', '-1', '--format=%s', 'work') === 'Codex job: change the greeting' && g(remote, 'rev-parse', 'main') !== g(remote, 'rev-parse', 'work'), 'saving work: a change is saved and pushed to the working branch, and main is untouched', r1);
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'api_key = ' + 'sk-' + 'a1B2c3D4e5F6g7H8i9J0\n'); const r2 = saveWork(repo, 'work', 'x');
+    line(/look like a password or key/.test(r2) && g(repo, 'rev-parse', 'work') === g(remote, 'rev-parse', 'work') && fs.existsSync(path.join(repo, 'b.txt')), 'saving work: a change that adds a key is not saved or pushed, and stays in the folder', r2); fs.rmSync(path.join(repo, 'b.txt'));
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'three\n'); line(/never saves straight to "main"/.test(saveWork(repo, 'main', 'x')) && /is on "work"/.test(saveWork(repo, 'other', 'x')), 'saving work: never to main, and never when the folder is on another branch');
+    fs.mkdirSync(path.join(repo, 'inner')); line(/inside another git project/.test(saveWork(path.join(repo, 'inner'), 'work', 'x')), 'saving work: a folder inside another git project is left alone');
+    fs.rmSync(base, { recursive: true, force: true });
+  }
   const fake = 'sk-' + 'a1B2c3D4e5F6g7H8i9J0', note = `# Venue\n- Wifi password: lighthouse-4471\n**API key:** ${fake}x\nThe token count was accurate.\nPassword: ask Jordan on the day\nload in at 9, key ${fake} on file\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\nDoors at 6.`, r = scrub(note);
   line(!/lighthouse-4471|a1B2c3D4|abc\n/.test(r.text) && r.hits === 4, 'notes: lines that look like a password or key are taken out', `${r.hits} taken out`);
   line(/token count was accurate/.test(r.text) && /ask Jordan on the day/.test(r.text) && /Doors at 6/.test(r.text) && /load in at 9/.test(r.text), 'notes: ordinary lines that mention a password or token are kept');

@@ -157,6 +157,44 @@ export function decide(job, cfg) {
 }
 export const whereName = w => WHERE[w] || w;
 
+// The steps every job that edits a project follows, however loosely the request was worded. They are stated by Switchboard, so
+// nobody has to type them. A project can add its own steps in local.json ("steps"), which is how each project gets its own workflow.
+export function workOrder(steps = []) {
+  const all = [
+    'The request above may be loose or rambling. Work out the one change being asked for. If it could mean two different things, do the smaller one and say so in your report.',
+    'Read HANDOFF.md and README.md in the project root first, if they exist.',
+    'Make only that change. No unrelated cleanup, no new features that were not asked for.',
+    "Run the project's own tests if it has them. If they fail because of your change, fix it or undo it.",
+    ...steps.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()),
+    'Do not commit, push, deploy or publish. Switchboard saves the work after you finish.',
+    'Start your reply with one line: "Work order: " and the change in under 12 words. Then, in under 100 words: what you changed, which files, whether the tests passed, and anything left undone.',
+  ];
+  return 'How to do this job. These steps come from Switchboard and apply every time, whatever the wording of the request:\n' + all.map((x, n) => `${n + 1}. ${x}`).join('\n');
+}
+
+// After a job that changed a project: one checkpoint, pushed to the working branch named for that project in local.json ("saveTo").
+// No AI is involved, so it costs nothing. It never saves to main, never from a folder that is on another branch, and never when an
+// added line looks like a password or key. Returns one plain line for the chat.
+export function saveWork(dir, branch, label, ask = label) {
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', timeout: 60000, maxBuffer: 256e6, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    if (/^(main|master)$/i.test(branch)) return `not saved: Switchboard never saves straight to "${branch}". Name a working branch in local.json.`;
+    let top; try { top = fs.realpathSync(git('rev-parse', '--show-toplevel')); } catch { return 'not saved: that folder has no git history.'; }
+    if (top !== fs.realpathSync(dir)) return 'not saved: the project folder sits inside another git project.';
+    const on = git('rev-parse', '--abbrev-ref', 'HEAD'); if (on !== branch) return `not saved: the folder is on "${on}", and saving is set for "${branch}". The changes are still in the folder.`;
+    if (!git('status', '--porcelain')) return 'nothing to save: no files changed.';
+    git('add', '-A');
+    const hits = scrub(git('diff', '--cached', '--no-color', '-U0').split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++')).join('\n')).hits;
+    if (hits) { git('reset', '-q'); return `not saved: ${hits} added line${hits === 1 ? '' : 's'} look like a password or key. The changes are still in the folder.`; }
+    const flat = t => String(t || 'a background job').replace(/\s+/g, ' ').trim();
+    git('commit', '-q', '-m', `Codex job: ${flat(label).slice(0, 60)}`, '-m', `Request, sent through Switchboard:\n${flat(ask)}`);
+    const id = git('rev-parse', '--short', 'HEAD');
+    try { git('push', '-q', 'origin', `HEAD:refs/heads/${branch}`); return `saved as checkpoint ${id} and pushed to "${branch}".`; }
+    catch (e) { return `saved as checkpoint ${id} on this Mac, but the push did not go through (${String(e.stderr || e.message).trim().split('\n').pop().slice(0, 100)}).`; }
+  } catch (e) { return 'not saved: ' + String(e.stderr || e.message).trim().split('\n').pop().slice(0, 140); }
+}
+export const unsaved = dir => { try { return !!execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return false; } };
+
 export function projectFolder(prompt, cwd, cfg) {
   const p = prompt.toLowerCase();
   for (const pr of cfg.projects) { const dir = home(pr.folder); if (pr.words.some(w => p.includes(w)) && fs.existsSync(dir)) return { dir, name: pr.name }; }
