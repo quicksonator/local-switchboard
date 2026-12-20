@@ -159,17 +159,28 @@ export const whereName = w => WHERE[w] || w;
 
 // The steps every job that edits a project follows, however loosely the request was worded. They are stated by Switchboard, so
 // nobody has to type them. A project can add its own steps in local.json ("steps"), which is how each project gets its own workflow.
-export function workOrder(steps = []) {
+export function workOrder(steps = [], checks = []) {
   const all = [
     'The request above may be loose or rambling. Work out the one change being asked for. If it could mean two different things, do the smaller one and say so in your report.',
     'Read HANDOFF.md and README.md in the project root first, if they exist.',
     'Make only that change. No unrelated cleanup, no new features that were not asked for.',
-    "Run the project's own tests if it has them. If they fail because of your change, fix it or undo it.",
+    checks.length ? 'Do not run the tests or the build. Switchboard runs them after you finish, and you will hear about it if they fail. Read only the files you need, and never open build output.' : "Run the project's own tests if it has them. If they fail because of your change, fix it or undo it.",
     ...steps.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()),
     'Do not commit, push, deploy or publish. Switchboard saves the work after you finish.',
     'Start your reply with one line: "Work order: " and the change in under 12 words. Then, in under 100 words: what you changed, which files, whether the tests passed, and anything left undone.',
   ];
-  return 'How to do this job. These steps come from Switchboard and apply every time, whatever the wording of the request:\n' + all.map((x, n) => `${n + 1}. ${x}`).join('\n');
+  const split = `Who does what. Your part is the code change and a short report, nothing more. Switchboard does the rest on the owner's machine after you finish: ${checks.length ? 'running the tests and the build, ' : ''}saving the work and pushing it. Publishing is the owner's call. Doing any of that yourself only spends the owner's usage twice.`;
+  return split + '\n\nHow to do this job. These steps come from Switchboard and apply every time, whatever the wording of the request:\n' + all.map((x, n) => `${n + 1}. ${x}`).join('\n');
+}
+
+// A project's own checks ("checks" in local.json, for example its tests and its build), run by Switchboard after a job instead of
+// by the AI, which would pay tokens for every step. Returns null when all pass, or one plain line about the first that failed.
+export function runChecks(dir, checks = []) {
+  for (const cmd of checks.filter(c => typeof c === 'string' && c.trim())) {
+    try { execFileSync('/bin/zsh', ['-lc', cmd], { cwd: dir, encoding: 'utf8', timeout: 15 * 60000, maxBuffer: 64e6, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e) { const out = (String(e.stdout || '') + '\n' + String(e.stderr || '')).trim().split('\n').filter(l => l.trim()).slice(-4).join(' / ').slice(-400); return `"${cmd}" failed${e.killed ? ' (it ran out of time)' : ''}${out ? ': ' + out : ''}`; }
+  }
+  return null;
 }
 
 // After a job that changed a project: one checkpoint, pushed to the working branch named for that project in local.json ("saveTo").

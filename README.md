@@ -49,7 +49,7 @@ Everything personal lives in `local.json`. It's ignored by git, so it never gets
 |---|---|
 | `owner` | Your first name. The model and the briefs use it. |
 | `models.small`, `models.big` | Paths to your two GGUF files. |
-| `projects` | Name, folder, and the words that mean that project. A hand-off for "the booking site" then opens in that folder. Add `"steps": ["..."]` to give a project its own workflow: those steps are added to every Codex job that edits it. Add `"saveTo": "a-branch-name"` to a project and a finished Codex job that edited it is saved as a checkpoint and pushed to that branch. |
+| `projects` | Name, folder, and the words that mean that project. A hand-off for "the booking site" then opens in that folder. Add `"steps": ["..."]` to give a project its own workflow: those steps are added to every Codex job that edits it. Add `"checks": ["npm test"]` and Switchboard runs those commands itself after the job, which costs no tokens; the AI is told not to run them. Add `"saveTo": "a-branch-name"` to a project and a finished Codex job that edited it is saved as a checkpoint and pushed to that branch. |
 | `notes.board` | A one-page file listing where each project stands. Status questions are answered from it. |
 | `notes.handoffs` | A folder with one subfolder per project, holding dated notes (`2026-01-05-0900.md`). The newest one is read when you name the project. |
 | `notes.vault` | A folder of longer notes. |
@@ -110,6 +110,7 @@ In the window:
 - Background jobs are read and research only. A Codex job may edit files only when your message names one of your projects, and only inside that project's folder.
 - Work orders: a Codex job that edits a project always gets the same steps from Switchboard, however loosely you worded the request: work out the one change, read the project's handoff, change only that, run the tests, don't push, and report back starting with a one-line work order. A project can add its own steps in `local.json`, so each project has its own workflow.
 - Save when done: if a project in `local.json` has `saveTo` set to a working branch, a finished Codex job that changed that project is saved as one checkpoint and pushed to that branch, and the chat gets a line saying so. Switchboard does this itself, so it costs no tokens. It never saves to `main`, never when the folder is on a different branch or already had unsaved changes, and never when an added line looks like a password or key.
+- Safe to clear: every finished job in the box says "Safe to clear" or "Check first", with the reason (saved and pushed, changed nothing, failed, or changes left only in the folder). "Clear safe" removes all the safe ones at once. Clearing never deletes a chat or a file.
 - Switchboard asks before it starts a job. "No, and don't ask again" silences that kind of work.
 - Help in the top bar lists the rest.
 

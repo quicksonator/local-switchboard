@@ -146,6 +146,7 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .job .jt { display: flex; justify-content: space-between; gap: 8px; font: 600 11px var(--mono); letter-spacing: .04em; }
 .job .jt .st { font-weight: 400; color: var(--quiet); }
 .job .ja { margin: 3px 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.job .jv { font: 11px/1.4 var(--mono); margin-top: 3px; overflow-wrap: anywhere; } .job .jv.ok { color: #3c9a5f; } .job .jv.hold { color: #c8862a; font-weight: 600; }
 .job .js, .job .jn { font: 11px/1.4 var(--mono); color: var(--quiet); overflow-wrap: anywhere; }
 .job .jw { font: 11px/1.4 var(--mono); color: var(--board); margin-top: 3px; }
 .job .jb { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
@@ -178,7 +179,7 @@ select#theme { background: none; border: 1px solid var(--line); border-radius: 6
   <div class="brand">Local Switchboard</div>
   <button id="new" type="button">New chat</button>
   <nav id="chats" aria-label="Chats"></nav>
-  <section id="jobs" aria-label="Background jobs" hidden><div class="jhead"><span>Background jobs</span><span id="jcount"></span><button type="button" id="jstop" hidden>Stop all</button></div><div id="jlist"></div></section>
+  <section id="jobs" aria-label="Background jobs" hidden><div class="jhead"><span>Background jobs</span><span id="jcount"></span><button type="button" id="jsafe" hidden title="Clears every finished job marked safe. Chats and files are not touched.">Clear safe</button><button type="button" id="jstop" hidden>Stop all</button></div><div id="jlist"></div></section>
   <section id="vitals" aria-label="Status of this Mac and the model" hidden>
     <div class="vr"><span>Memory</span><b id="vmem"></b></div><div class="bar" id="vmembar"><i></i></div>
     <div class="vr"><span>Model</span><b id="vmodel"></b></div><div class="vr"><span id="vrest"></span><button type="button" id="vfree"></button></div>
@@ -459,17 +460,18 @@ const STATUS = { waiting: 'waiting', running: 'working', paused: 'paused', done:
 async function drawJobs() {
   let r; try { r = await (await fetch('/api/jobs')).json(); } catch { return; }
   const live = r.jobs.filter(j => !j.ended);
-  $('jobs').hidden = !r.jobs.length; $('jcount').textContent = r.today ? `${r.today} today` : ''; $('jstop').hidden = live.length < 2;
+  $('jobs').hidden = !r.jobs.length; $('jcount').textContent = r.today ? `${r.today} today` : ''; $('jstop').hidden = live.length < 2; $('jsafe').hidden = r.jobs.filter(j => j.verdict?.safe).length < 2;
   const list = $('jlist'); list.innerHTML = '';
   for (const j of [...r.jobs].reverse()) {
     const d = document.createElement('div'); d.className = 'job ' + j.status;
     const n = v => (v || 0).toLocaleString(), tok = (j.tokIn || j.tokOut) ? ` · ${j.final ? '' : 'so far, written lags until the end: '}${n(j.tokIn)} tokens read (${n(j.tokNew)} new, ${n(j.tokCached)} reused), ${n(j.tokOut)} written` + (j.final ? ' · final count from ' + j.service + (j.models?.length > 1 ? ' (' + j.models.map(m => `${m.name}: ${n(m.read)} read, ${n(m.out)} written`).join('; ') + ')' : '') + (typeof j.cost === 'number' ? `, worth about $${j.cost.toFixed(2)} at pay-per-use prices (not billed: it counts against your subscription limit)` : '') : '') : '';
-    d.innerHTML = `<div class="jt"><span></span><span class="st"></span></div><div class="ja"></div><div class="js"></div><div class="jn"></div>` + (j.warn ? '<div class="jw"></div>' : '') + '<div class="jb"></div>';
+    d.innerHTML = `<div class="jt"><span></span><span class="st"></span></div><div class="ja"></div><div class="js"></div><div class="jn"></div>` + (j.warn ? '<div class="jw"></div>' : '') + (j.verdict ? '<div class="jv"></div>' : '') + '<div class="jb"></div>';
     d.querySelector('.jt span').textContent = j.service + (j.model ? ` (${j.model})` : '') + (j.write ? ' · can edit ' + j.where : ' · read only'); d.querySelector('.st').textContent = STATUS[j.status] || j.status;
     d.querySelector('.ja').textContent = j.ask; d.querySelector('.ja').title = j.ask;
     d.querySelector('.js').textContent = j.ended ? (j.status === 'done' ? 'Answer is in its chat' : j.step) : j.step;
     d.querySelector('.jn').textContent = j.status === 'waiting' ? 'not started yet' : `${span((j.ended || Date.now()) - j.started)} · ${j.turns || 0} step${j.turns === 1 ? '' : 's'}${tok}`;
     if (j.warn) d.querySelector('.jw').textContent = j.warn;
+    if (j.verdict) { const v = d.querySelector('.jv'); v.className = 'jv ' + (j.verdict.safe ? 'ok' : 'hold'); v.textContent = (j.verdict.safe ? 'Safe to clear: ' : 'Check first: ') + j.verdict.why + '.'; }
     const bar = d.querySelector('.jb'), btn = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = async () => { await fn(); drawJobs(); }; bar.appendChild(b); };
     const act = a => post('/api/job/' + a, { job: j.id });
     if (j.status === 'waiting') { btn('Start now', () => act('now')); bar.lastChild.title = 'Tries it now. If the service is still at its limit the job fails.'; btn('Cancel', () => act('cancel')); }
@@ -484,6 +486,7 @@ async function drawJobs() {
   firstJobs = false;
   clearTimeout(jobTimer); jobTimer = setTimeout(drawJobs, live.length ? 1500 : 15000);
 }
+$('jsafe').onclick = async () => { await post('/api/job/clearsafe', {}); drawJobs(); };
 $('jstop').onclick = async () => { await post('/api/job/stopall', {}); drawJobs(); };
 window.__sb_jobs = drawJobs; drawJobs();
 $('helpb').onclick = () => $('help').showModal(); $('helpx').onclick = () => $('help').close(); $('help').onclick = e => { if (e.target === $('help')) $('help').close(); };

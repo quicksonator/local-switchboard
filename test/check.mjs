@@ -92,8 +92,9 @@ line(run(['sb routes']).includes('Hand-off is on'), 'chat: an sb command is answ
 line(run(['find the current rental price for a 2.6mm LED wall in Denver']).includes('This would go to Claude'), 'chat: a research request is handed off, with a brief');
 
 // questions about a job are answered, not handed off; real requests still go out
-{ const { scrub, saveFile, saveWork, workOrder } = await import(path.join(ROOT, 'src', 'lib.mjs'));
+{ const { scrub, saveFile, saveWork, workOrder, runChecks } = await import(path.join(ROOT, 'src', 'lib.mjs'));
   { const w = workOrder(['Build the game after the tests pass.']), plain = workOrder(); line(/5\. Build the game after the tests pass\./.test(w) && /Work order: /.test(w) && /Do not commit, push/.test(w) && !/Build the game/.test(plain) && /^6\. Start your reply/m.test(plain), "edit jobs: the fixed steps are added, with the project's own steps in the middle"); }
+  { const w = workOrder([], ['npm test']); line(/Do not run the tests or the build/.test(w) && /^Who does what\. Your part is the code change/.test(w) && /running the tests and the build, saving/.test(w) && !/Run the project's own tests/.test(w) && runChecks(os.tmpdir(), ['true', 'echo fine']) === null && /"echo broke; false" failed: broke/.test(runChecks(os.tmpdir(), ['true', 'echo broke; false', 'echo never'])), 'edit jobs: when a project names its checks, Switchboard runs them and the AI is told not to'); }
   { // saving a job's work: a made-up project with its own git history and a made-up remote, both in a temp folder
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-savework-')), repo = path.join(base, 'proj'), remote = path.join(base, 'remote.git');
     const g = (d, ...a) => execFileSync('git', ['-C', d, '-c', 'user.name=Sam', '-c', 'user.email=sam@example.com', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -166,6 +167,7 @@ line(run(['find the current rental price for a 2.6mm LED wall in Denver']).inclu
     await ask('t13', 'codex: [test:limit] what is the capital of Idaho'); const wj = (await (await fetch(url + '/api/jobs')).json()).jobs.pop(), wc = JSON.parse(fs.readFileSync(path.join(dir, 'window', 't13.json'), 'utf8')).messages.pop();
     line(wj.status === 'waiting' && wj.at > Date.now() + 3e6 && wj.at < Date.now() + 4e6 && /starts by itself/.test(wc.text), 'window: a Codex job that hits the usage limit waits and is set to start when usage returns', wj.step);
     const wx = await postj('/api/job/cancel', { job: wj.id }); line(wx.job.status === 'cancelled', 'window: a waiting job can be cancelled');
+    { const before = (await (await fetch(url + '/api/jobs')).json()).jobs, ended = before.filter(j => j.ended), ro = ended.find(j => !j.write && j.status === 'done'); const cs = await postj('/api/job/clearsafe', {}); const after = (await (await fetch(url + '/api/jobs')).json()).jobs; line(ended.length > 0 && ended.every(j => j.verdict && j.verdict.why) && ro?.verdict.safe === true && cs.cleared > 0 && !after.some(j => j.verdict?.safe), 'window: every finished job says whether it is safe to clear, and one button clears the safe ones', `${cs.cleared} cleared, ${after.length} kept`); }
     const f = await fetch(url + '/api/state', { headers: { origin: 'http://example.com' } }); line(f.status === 403, 'window: another web page can not call it');
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'window', 't1.json'), 'utf8')); line(saved.messages.length === 4, 'window: the chat is saved on this Mac', `${saved.messages.length} messages`);
   } catch (err) { line(false, 'window: checks ran', String(err.message).slice(0, 100)); }

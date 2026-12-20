@@ -1,5 +1,9 @@
 # Switchboard changes
 
+## 0.12.1, 12/19/2026
+- Checks run by Switchboard. Give a project `"checks": ["npm test", "npm run build"]` in `local.json` and Switchboard runs them after a Codex job that edited it, instead of the AI running them and paying tokens for every step. If one fails nothing is saved or pushed, and the chat says which and why.
+- Every finished job in the box now says "Safe to clear" or "Check first", with the reason. A "Clear safe" button removes all the safe ones. Clearing never deletes a chat or a file.
+
 ## 0.12.0, 12/19/2026
 - Work orders. Every Codex job that edits a project now carries fixed steps from Switchboard, so a rambling request still gets handled the same way: work out the one change, read the handoff, change only that, run the tests, report back with a one-line work order first. A project can add its own steps with `"steps"` in `local.json`, which gives each project its own workflow.
 - Save when done. Give a project `"saveTo": "branch-name"` in `local.json`, and a finished Codex job that edited that project is saved as a checkpoint and pushed to that branch. The chat gets one line with the result. Switchboard does the saving, not the AI, so it costs no tokens. It refuses `main`, a folder on another branch, a folder that already had unsaved changes, and any change that adds something that looks like a password or key. Off unless you set it.

@@ -5,7 +5,7 @@
 // Start it with: sb window
 import { LOCAL, OWNER } from './local.mjs';
 import { execFileSync, execFile, spawn } from 'node:child_process';
-import { brief, projectFolder, scrub, saveFile, saveWork, unsaved, workOrder } from './lib.mjs';
+import { brief, projectFolder, scrub, saveFile, saveWork, unsaved, workOrder, runChecks } from './lib.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
 import { switchModel, modelUp, resting, restModel, wakeModel, lastModelUse } from './lib.mjs';
 import { ROOT, RUN, settings, save, classify, decide, isTalk, isFollowUp, wantsItDone, handOff, whereName, currentModel, version } from './lib.mjs';
@@ -140,7 +140,19 @@ function byPath(text) {
 const BG_MODEL = process.env.SB_BG_MODEL || 'sonnet', JOBS = path.join(RUN, 'jobs.json'), procs = new Map();
 let jobs = []; try { jobs = JSON.parse(fs.readFileSync(JOBS, 'utf8')).map(j => ['running', 'paused'].includes(j.status) ? { ...j, status: 'failed', step: 'Switchboard was restarted while this was running', ended: Date.now() } : j); } catch {}
 const keepJobs = () => { try { saveFile(JOBS, JSON.stringify(jobs.slice(-80))); } catch {} };
-const pub = j => ({ id: j.id, chat: j.chat, write: !!j.write, service: j.service, model: j.model, ask: j.ask, where: j.where, step: j.step, status: j.status, at: j.at, started: j.started, ended: j.ended, tokIn: j.tokIn, tokOut: j.tokOut, tokNew: j.tokNew, tokCached: j.tokCached, final: !!j.final, cost: j.cost, models: j.models, turns: j.turns, warn: j.warn, canOpen: !!j.session });
+// Is a finished job safe to clear from the box? Clearing never deletes the chat or any file: this says whether anything still needs a look.
+function verdict(j) {
+  if (!j.ended) return null;
+  if (j.status === 'failed') return { safe: false, why: 'it failed, so read why before clearing' + (j.write ? `, and look at ${j.where} for half-done changes` : '') };
+  if (j.status === 'cancelled') return j.write ? { safe: false, why: `it was cancelled part way and could edit ${j.where}, so look there for half-done changes` } : { safe: true, why: 'it was cancelled and could not change anything' };
+  if (!j.write) return { safe: true, why: 'the answer is kept in its chat, and it could not change anything' };
+  if (/^Dry run/.test(j.step || '')) return { safe: true, why: 'a dry run, nothing was sent' };
+  if (/^saved as checkpoint \w+ and pushed/.test(j.saved || '')) return { safe: true, why: j.saved.replace(/\.$/, '') + ', and the answer is kept in its chat' };
+  if (/^nothing to save/.test(j.saved || '')) return { safe: true, why: 'it changed no files, and the answer is kept in its chat' };
+  if (j.saved) return { safe: false, why: j.saved.replace(/\.$/, '') };
+  return { safe: false, why: `it could edit ${j.where} and nothing saved the result, so the changes are only in that folder` };
+}
+const pub = j => ({ verdict: verdict(j), id: j.id, chat: j.chat, write: !!j.write, service: j.service, model: j.model, ask: j.ask, where: j.where, step: j.step, status: j.status, at: j.at, started: j.started, ended: j.ended, tokIn: j.tokIn, tokOut: j.tokOut, tokNew: j.tokNew, tokCached: j.tokCached, final: !!j.final, cost: j.cost, models: j.models, turns: j.turns, warn: j.warn, canOpen: !!j.session });
 const doing = (name, i = {}) => name === 'Read' ? `Reading ${path.basename(String(i.file_path || 'a file'))}` : name === 'Glob' || name === 'Grep' ? `Searching files for ${String(i.pattern || '').slice(0, 40)}` : name === 'WebSearch' ? `Searching the web: ${String(i.query || '').slice(0, 60)}` : name === 'WebFetch' ? `Reading ${(() => { try { return new URL(i.url).host; } catch { return 'a web page'; } })()}` : `Using ${name}`;
 function jobLine(j, o) {
   if (o.type === 'system' && o.subtype === 'init') { j.session = o.session_id; j.step = 'Reading the brief'; }
@@ -184,6 +196,7 @@ function endJob(j) {   // the result goes into the chat it came from, marked as 
   const c = load(j.chat);
   if (j.status === 'done') c.messages.push({ role: 'assistant', by: `${j.service}${j.model ? ' (' + j.model + ')' : ''}, background job`, text: j.result || '(it finished without an answer)', t: Date.now() });
   else c.messages.push({ role: 'sb', text: `Switchboard: the background job ${j.status === 'cancelled' ? 'was cancelled' : 'failed'}. ${j.status === 'cancelled' ? '' : j.result || j.step}`.trim(), t: Date.now() });
+  if (j.status === 'done' && j.write && j.checks && !/^Dry run/.test(j.step) && j.checked === undefined) { j.checked = runChecks(j.dir, j.checks) || ''; keepJobs(); c.messages.push({ role: 'sb', text: j.checked ? `Switchboard: I ran this project's checks and one failed, so nothing was saved or pushed. ${j.checked}` : `Switchboard: I ran this project's checks (${j.checks.join(', ')}) and they passed.`, t: Date.now() + 1 }); if (j.checked) j.saved = 'not saved: a check failed after the job. The changes are still in the folder'; }
   if (j.status === 'done' && j.write && j.saveTo && !j.saved && !/^Dry run/.test(j.step)) { j.saved = j.wasUnsaved ? 'not saved: the folder already had unsaved changes before this job started, so Switchboard left it all alone.' : saveWork(j.dir, j.saveTo, (String(j.result || '').match(/^\W*Work order:\s*(.+)$/im) || [])[1] || j.ask, j.ask); keepJobs(); c.messages.push({ role: 'sb', text: `Switchboard: ${j.saved}`, t: Date.now() + 1 }); }
   keep(c);
 }
@@ -193,10 +206,10 @@ async function startJob(c, text, label, cfg, { service = 'Claude', write = false
   // sandbox keeps its writes inside that one folder.
   write = write && service === 'Codex' && !!name;
   let b = await brief({ prompt: text, label, cfg, dir, history: history(c), note: 'Background job started from the Switchboard chat window. Nobody is watching to answer questions, so do not ask any. ' + (write ? `You may change files inside this project folder (${dir}) and nowhere else. Do not push, deploy, publish, send anything, or use accounts. Run the project's own checks if it has them. ` : 'Read and research only: do not change files, send anything, or use accounts. If the job needs any of that, stop and say exactly what is needed. ') + 'Finish with a short answer in plain language, the answer first' + (write ? ', then the list of files you changed.' : '.') });
-  const proj = cfg.projects.find(p => p.name === name); if (write) b += '\n\n' + workOrder(proj?.steps);
+  const proj = cfg.projects.find(p => p.name === name); if (write) b += '\n\n' + workOrder(proj?.steps, proj?.checks);
   for (const f of refs(text)) if (b.length < 60000) b += `\n\n[${f.name}${f.cut ? ', first part' : ''}]\n${f.text}`;   // your notes on the project ride along
   const j = { id: crypto.randomUUID().slice(0, 8), chat: c.id, service, write, model: service === 'Codex' ? (process.env.SB_CODEX_MODEL || '') : BG_MODEL, ask: text.replace(/\s+/g, ' ').slice(0, 160), where: name || dir.replace(os.homedir(), '~'), dir, step: 'Starting', status: 'running', started: Date.now(), tokIn: 0, tokOut: 0, turns: 0 };
-  if (write) { const to = proj?.saveTo; if (to) { j.saveTo = String(to); j.wasUnsaved = unsaved(dir); } }   // save and push when it is done, if the project asks for that
+  if (write) { const to = proj?.saveTo; if (to) { j.saveTo = String(to); j.wasUnsaved = unsaved(dir); } if (Array.isArray(proj?.checks) && proj.checks.length) j.checks = proj.checks; }   // save and push when it is done, if the project asks for that
   jobs.push(j); keepJobs();
   if (process.env.SB_TEST || process.env.SB_OPEN === 'print') { j.status = 'done'; j.step = 'Dry run, nothing was sent'; j.result = `Dry run: this job would have gone to ${service} in the background${write ? ', allowed to change files in ' + j.where : ''}.`; endJob(j); if (process.env.SB_TEST && /\[test:limit\]/.test(text)) { j.ended = undefined; j.result = "You've hit your usage limit. Try again at " + new Date(Date.now() + 3600e3).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.'; requeue(j, b); } return j; }
   launch(j, b); return j;
@@ -409,6 +422,7 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/jobs') { const day = new Date().toDateString(); return json(res, { jobs: jobs.filter(j => !j.ended || Date.now() - j.ended < 12 * 3600e3).slice(-12).map(pub), today: jobs.filter(j => new Date(j.started).toDateString() === day).length }); }
     if (req.method === 'POST' && u.pathname.startsWith('/api/job/')) {
       const b = await body(req), act = u.pathname.slice(9), j = jobs.find(x => x.id === b.job);
+      if (act === 'clearsafe') { const n = jobs.length; jobs = jobs.filter(x => !verdict(x)?.safe); keepJobs(); return json(res, { ok: true, cleared: n - jobs.length }); }
       if (act === 'stopall') { jobs.filter(x => procs.has(x.id) || x.status === 'waiting').forEach(cancelJob); return json(res, { ok: true }); }
       if (!j) return json(res, { error: 'no such job' }, 404);
       if (act === 'cancel') cancelJob(j); else if (act === 'pause') pauseJob(j); else if (act === 'open') return json(res, { ok: openJob(j) }); else if (act === 'now') { if (j.status === 'waiting') { j.at = Date.now(); arm(j); } } else if (act === 'clear') { if (j.status === 'waiting') cancelJob(j); if (!procs.has(j.id)) { jobs = jobs.filter(x => x !== j); keepJobs(); } }
