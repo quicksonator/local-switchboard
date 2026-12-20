@@ -49,7 +49,7 @@ Everything personal lives in `local.json`. It's ignored by git, so it never gets
 |---|---|
 | `owner` | Your first name. The model and the briefs use it. |
 | `models.small`, `models.big` | Paths to your two GGUF files. |
-| `projects` | Name, folder, and the words that mean that project. A hand-off for "the booking site" then opens in that folder. Add `"steps": ["..."]` to give a project its own workflow: those steps are added to every Codex job that edits it. Add `"checks": ["npm test"]` and Switchboard runs those commands itself after the job, which costs no tokens; the AI is told not to run them. Add `"saveTo": "a-branch-name"` to a project and a finished Codex job that edited it is saved as a checkpoint and pushed to that branch. |
+| `projects` | Name, folder, and the words that mean that project. A hand-off for "the booking site" then opens in that folder. Add `"context": "CONTEXT.md"` to point edit jobs at one short context file in that project, which they read first and keep current, in place of its longer notes. Add `"steps": ["..."]` to give a project its own workflow: those steps are added to every Codex job that edits it. Add `"checks": ["npm test"]` and Switchboard runs those commands itself after the job, which costs no tokens; the AI is told not to run them. Add `"saveTo": "a-branch-name"` to a project and a finished Codex job that edited it is saved as a checkpoint and pushed to that branch. |
 | `notes.board` | A one-page file listing where each project stands. Status questions are answered from it. |
 | `notes.handoffs` | A folder with one subfolder per project, holding dated notes (`2026-01-05-0900.md`). The newest one is read when you name the project. |
 | `notes.vault` | A folder of longer notes. |

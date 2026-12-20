@@ -1,5 +1,10 @@
 # Switchboard changes
 
+## 0.12.2, 12/19/2026
+- Short context file. Give a project `"context": "CONTEXT.md"` in `local.json` and every Codex edit job is told to read that one short file first, open only the code it points to, and update it before finishing. This replaces reading the project's longer notes, and keeps a job from reading large files to find its way around.
+- Switchboard keeps that context file current itself: after each job it adds one dated line under "Recent jobs" (newest first, last eight kept), so the next job knows what the last one did without the AI spending tokens to write it.
+- Fix: a request that named two projects could start its job in the wrong folder, because Switchboard took the first match from its settings list. It now uses the project named first in the message. Found when a job for one project mentioned Switchboard in passing and landed in Switchboard's own folder. The AI refused and changed nothing.
+
 ## 0.12.1, 12/19/2026
 - Checks run by Switchboard. Give a project `"checks": ["npm test", "npm run build"]` in `local.json` and Switchboard runs them after a Codex job that edited it, instead of the AI running them and paying tokens for every step. If one fails nothing is saved or pushed, and the chat says which and why.
 - Every finished job in the box now says "Safe to clear" or "Check first", with the reason. A "Clear safe" button removes all the safe ones. Clearing never deletes a chat or a file.

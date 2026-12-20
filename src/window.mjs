@@ -5,7 +5,7 @@
 // Start it with: sb window
 import { LOCAL, OWNER } from './local.mjs';
 import { execFileSync, execFile, spawn } from 'node:child_process';
-import { brief, projectFolder, scrub, saveFile, saveWork, unsaved, workOrder, runChecks } from './lib.mjs';
+import { brief, projectFolder, scrub, saveFile, saveWork, unsaved, workOrder, runChecks, noteJob } from './lib.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
 import { switchModel, modelUp, resting, restModel, wakeModel, lastModelUse } from './lib.mjs';
 import { ROOT, RUN, settings, save, classify, decide, isTalk, isFollowUp, wantsItDone, handOff, whereName, currentModel, version } from './lib.mjs';
@@ -197,7 +197,7 @@ function endJob(j) {   // the result goes into the chat it came from, marked as 
   if (j.status === 'done') c.messages.push({ role: 'assistant', by: `${j.service}${j.model ? ' (' + j.model + ')' : ''}, background job`, text: j.result || '(it finished without an answer)', t: Date.now() });
   else c.messages.push({ role: 'sb', text: `Switchboard: the background job ${j.status === 'cancelled' ? 'was cancelled' : 'failed'}. ${j.status === 'cancelled' ? '' : j.result || j.step}`.trim(), t: Date.now() });
   if (j.status === 'done' && j.write && j.checks && !/^Dry run/.test(j.step) && j.checked === undefined) { j.checked = runChecks(j.dir, j.checks) || ''; keepJobs(); c.messages.push({ role: 'sb', text: j.checked ? `Switchboard: I ran this project's checks and one failed, so nothing was saved or pushed. ${j.checked}` : `Switchboard: I ran this project's checks (${j.checks.join(', ')}) and they passed.`, t: Date.now() + 1 }); if (j.checked) j.saved = 'not saved: a check failed after the job. The changes are still in the folder'; }
-  if (j.status === 'done' && j.write && j.saveTo && !j.saved && !/^Dry run/.test(j.step)) { j.saved = j.wasUnsaved ? 'not saved: the folder already had unsaved changes before this job started, so Switchboard left it all alone.' : saveWork(j.dir, j.saveTo, (String(j.result || '').match(/^\W*Work order:\s*(.+)$/im) || [])[1] || j.ask, j.ask); keepJobs(); c.messages.push({ role: 'sb', text: `Switchboard: ${j.saved}`, t: Date.now() + 1 }); }
+  if (j.status === 'done' && j.write && j.saveTo && !j.saved && !/^Dry run/.test(j.step)) { j.saved = j.wasUnsaved ? 'not saved: the folder already had unsaved changes before this job started, so Switchboard left it all alone.' : (() => { const label = (String(j.result || '').match(/^\W*Work order:\s*(.+)$/im) || [])[1] || j.ask; if (j.context && unsaved(j.dir)) noteJob(j.dir, j.context, label); return saveWork(j.dir, j.saveTo, label, j.ask); })(); keepJobs(); c.messages.push({ role: 'sb', text: `Switchboard: ${j.saved}`, t: Date.now() + 1 }); }
   keep(c);
 }
 async function startJob(c, text, label, cfg, { service = 'Claude', write = false } = {}) {
@@ -206,10 +206,10 @@ async function startJob(c, text, label, cfg, { service = 'Claude', write = false
   // sandbox keeps its writes inside that one folder.
   write = write && service === 'Codex' && !!name;
   let b = await brief({ prompt: text, label, cfg, dir, history: history(c), note: 'Background job started from the Switchboard chat window. Nobody is watching to answer questions, so do not ask any. ' + (write ? `You may change files inside this project folder (${dir}) and nowhere else. Do not push, deploy, publish, send anything, or use accounts. Run the project's own checks if it has them. ` : 'Read and research only: do not change files, send anything, or use accounts. If the job needs any of that, stop and say exactly what is needed. ') + 'Finish with a short answer in plain language, the answer first' + (write ? ', then the list of files you changed.' : '.') });
-  const proj = cfg.projects.find(p => p.name === name); if (write) b += '\n\n' + workOrder(proj?.steps, proj?.checks);
+  const proj = cfg.projects.find(p => p.name === name); if (write) b += '\n\n' + workOrder(proj?.steps, proj?.checks, typeof proj?.context === 'string' ? proj.context : '');
   for (const f of refs(text)) if (b.length < 60000) b += `\n\n[${f.name}${f.cut ? ', first part' : ''}]\n${f.text}`;   // your notes on the project ride along
   const j = { id: crypto.randomUUID().slice(0, 8), chat: c.id, service, write, model: service === 'Codex' ? (process.env.SB_CODEX_MODEL || '') : BG_MODEL, ask: text.replace(/\s+/g, ' ').slice(0, 160), where: name || dir.replace(os.homedir(), '~'), dir, step: 'Starting', status: 'running', started: Date.now(), tokIn: 0, tokOut: 0, turns: 0 };
-  if (write) { const to = proj?.saveTo; if (to) { j.saveTo = String(to); j.wasUnsaved = unsaved(dir); } if (Array.isArray(proj?.checks) && proj.checks.length) j.checks = proj.checks; }   // save and push when it is done, if the project asks for that
+  if (write) { const to = proj?.saveTo; if (to) { j.saveTo = String(to); j.wasUnsaved = unsaved(dir); } if (Array.isArray(proj?.checks) && proj.checks.length) j.checks = proj.checks; if (typeof proj?.context === 'string' && proj.context) j.context = proj.context; }   // save and push when it is done, if the project asks for that
   jobs.push(j); keepJobs();
   if (process.env.SB_TEST || process.env.SB_OPEN === 'print') { j.status = 'done'; j.step = 'Dry run, nothing was sent'; j.result = `Dry run: this job would have gone to ${service} in the background${write ? ', allowed to change files in ' + j.where : ''}.`; endJob(j); if (process.env.SB_TEST && /\[test:limit\]/.test(text)) { j.ended = undefined; j.result = "You've hit your usage limit. Try again at " + new Date(Date.now() + 3600e3).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.'; requeue(j, b); } return j; }
   launch(j, b); return j;

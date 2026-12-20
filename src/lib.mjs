@@ -159,13 +159,14 @@ export const whereName = w => WHERE[w] || w;
 
 // The steps every job that edits a project follows, however loosely the request was worded. They are stated by Switchboard, so
 // nobody has to type them. A project can add its own steps in local.json ("steps"), which is how each project gets its own workflow.
-export function workOrder(steps = [], checks = []) {
+export function workOrder(steps = [], checks = [], context = '') {
   const all = [
     'The request above may be loose or rambling. Work out the one change being asked for. If it could mean two different things, do the smaller one and say so in your report.',
-    'Read HANDOFF.md and README.md in the project root first, if they exist.',
+    context ? `Read ${context} in the project root first. It is the short context for this project: where things live and where the work stands. Do not read the project's other notes or handoff files. Open only the code files it points you to, and find a function by searching for its name instead of reading a large file through.` : 'Read HANDOFF.md and README.md in the project root first, if they exist.',
     'Make only that change. No unrelated cleanup, no new features that were not asked for.',
     checks.length ? 'Do not run the tests or the build. Switchboard runs them after you finish, and you will hear about it if they fail. Read only the files you need, and never open build output.' : "Run the project's own tests if it has them. If they fail because of your change, fix it or undo it.",
     ...steps.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()),
+    ...(context ? [`Before you finish, update ${context}: the lines under "Where we are" for what this job changed, and the file table if you added or moved something. Keep it short.`] : []),
     'Do not commit, push, deploy or publish. Switchboard saves the work after you finish.',
     'Start your reply with one line: "Work order: " and the change in under 12 words. Then, in under 100 words: what you changed, which files, whether the tests passed, and anything left undone.',
   ];
@@ -204,12 +205,33 @@ export function saveWork(dir, branch, label, ask = label) {
     catch (e) { return `saved as checkpoint ${id} on this Mac, but the push did not go through (${String(e.stderr || e.message).trim().split('\n').pop().slice(0, 100)}).`; }
   } catch (e) { return 'not saved: ' + String(e.stderr || e.message).trim().split('\n').pop().slice(0, 140); }
 }
+// Keep a project's short context file current without spending the AI's tokens on it: after a job, Switchboard adds one dated line
+// under "## Recent jobs" (newest first, last eight kept). Does nothing if the file is missing or the path leaves the folder.
+export function noteJob(dir, context, label, when = new Date()) {
+  try {
+    const f = path.resolve(dir, context); if (!f.startsWith(path.resolve(dir) + path.sep) || !fs.existsSync(f)) return false;
+    const text = fs.readFileSync(f, 'utf8'), head = '## Recent jobs';
+    const day = `${when.getMonth() + 1}/${when.getDate()}`, entry = `- ${day}: ${String(label || '').replace(/\s+/g, ' ').trim().slice(0, 140)}`;
+    const i = text.indexOf(head);
+    if (i < 0) { fs.writeFileSync(f, text.replace(/\s*$/, '') + `\n\n${head}\n\n${entry}\n`); return true; }
+    const rest = text.slice(i + head.length), end = rest.search(/\n## /), block = end < 0 ? rest : rest.slice(0, end), after = end < 0 ? '' : rest.slice(end);
+    const lines = [entry, ...block.split('\n').filter(l => l.startsWith('- '))].slice(0, 8);
+    fs.writeFileSync(f, text.slice(0, i) + head + '\n\n' + lines.join('\n') + '\n' + after); return true;
+  } catch { return false; }
+}
 export const unsaved = dir => { try { return !!execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return false; } };
 
 export function projectFolder(prompt, cwd, cfg) {
   const p = prompt.toLowerCase();
-  for (const pr of cfg.projects) { const dir = home(pr.folder); if (pr.words.some(w => p.includes(w)) && fs.existsSync(dir)) return { dir, name: pr.name }; }
-  return { dir: cwd, name: null };
+  // When a message names two projects, the one named first is the one meant ("the booking site ... switchboard runs the tests").
+  let best = null;
+  for (const pr of cfg.projects) {
+    const at = Math.min(...pr.words.map(w => p.indexOf(w)).filter(i => i >= 0));
+    if (!Number.isFinite(at)) continue;
+    const dir = home(pr.folder);
+    if (fs.existsSync(dir) && (!best || at < best.at)) best = { at, dir, name: pr.name };
+  }
+  return best ? { dir: best.dir, name: best.name } : { dir: cwd, name: null };
 }
 
 // ---- the thread so far (read from the session's own record, never from the model's memory of it) ----
